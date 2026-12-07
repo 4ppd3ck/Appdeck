@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const embedPrefix = "/embed/"
@@ -85,25 +86,135 @@ func (s *Server) embedFallback(w http.ResponseWriter, r *http.Request) bool {
 	if strings.HasPrefix(r.URL.Path, embedPrefix) {
 		return false
 	}
+	app := s.embedApp(r)
+	if app == nil {
+		return false
+	}
+	prefix := embedPrefix + app.ID
+	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", app.Port)}
+	appBase := strings.TrimSuffix(app.URLPath, "/")
+	newEmbedReverseProxy(target, appBase, prefix, false).ServeHTTP(w, r)
+	return true
+}
+
+// embedApp names the app a bare-path request came from: the Referer is this
+// deck naming an embed prefix. nil when it is not an embedded page's call,
+// or the deck's LAN posture does not allow it.
+func (s *Server) embedApp(r *http.Request) *App {
 	ref, err := url.Parse(r.Header.Get("Referer"))
 	if err != nil || ref.Host != r.Host || !strings.HasPrefix(ref.Path, embedPrefix) {
-		return false
+		return nil
 	}
 	id, _, _ := strings.Cut(strings.TrimPrefix(ref.Path, embedPrefix), "/")
 	app := s.appByID(id)
 	if app == nil || app.Desktop || app.Port == 0 {
-		return false
+		return nil
 	}
 	// The deck's LAN posture, identical to serveEmbed: this machine may
 	// embed anything it can open; a Wi-Fi peer only apps it could open
 	// directly anyway.
 	if !fromLocalMachine(r) && !app.Network {
+		return nil
+	}
+	return app
+}
+
+// embedReplayCap bounds the request body embedAppFirst buffers so the deck's
+// own handler can still read it when the app turns out not to have the
+// route. API calls are small; a larger body goes straight to the deck.
+const embedReplayCap = 4 << 20
+
+// embedAppClient is the loopback hop to an embedded app: no proxy, and a
+// header timeout so an app that never answers hands the request back to the
+// deck's own route instead of stalling it for good. Redirects are the app's
+// answer and are passed on, like the shim does.
+var embedAppClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 nil,
+		ResponseHeaderTimeout: 15 * time.Second,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// embedAppFirst lets a page embedded in the deck reach its own app's /api/*
+// even where the deck has a route of the same name. The app answers first;
+// when it has no such route (404/405) or cannot be reached, nothing has been
+// written and route() goes on to the deck's own handler — the event bus a
+// page calls on this origin is one such request. Only /api/ paths: for
+// everything else the fallback at the end of route() keeps its order.
+func (s *Server) embedAppFirst(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodHead || !strings.HasPrefix(r.URL.Path, "/api/") ||
+		strings.HasPrefix(r.URL.Path, embedPrefix) {
 		return false
 	}
-	prefix := embedPrefix + id
+	app := s.embedApp(r)
+	if app == nil {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, embedReplayCap+1))
+	// whatever happens next, the deck's own handler must find the body intact
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+	if err != nil || int64(len(body)) > embedReplayCap {
+		return false
+	}
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", app.Port)}
+	prefix := embedPrefix + app.ID
 	appBase := strings.TrimSuffix(app.URLPath, "/")
-	newEmbedReverseProxy(target, appBase, prefix, false).ServeHTTP(w, r)
+	up, err := http.NewRequestWithContext(r.Context(), r.Method,
+		target.String()+joinEmbedPath(appBase, r.URL.Path), bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	up.URL.RawQuery = r.URL.RawQuery
+	up.Header = r.Header.Clone()
+	up.Header.Del("Accept-Encoding") // identity, as the shim asks
+	resp, err := embedAppClient.Do(up)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	// "the app has no such route": a 404/405 — or a catch-all page standing
+	// in for one (a 2xx HTML body is not an API answer; without this an app
+	// whose server serves its index for every path would swallow the deck's
+	// own routes)
+	noRoute := resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed ||
+		(resp.StatusCode >= 200 && resp.StatusCode < 300 && isHTMLResponse(resp))
+	if noRoute {
+		return false
+	}
+	h := resp.Header
+	h.Del("X-Frame-Options")
+	h.Del("Cross-Origin-Embedder-Policy")
+	h.Del("Cross-Origin-Opener-Policy")
+	// the baseline middleware already set these on the ResponseWriter
+	h.Del("X-Content-Type-Options")
+	h.Del("Referrer-Policy")
+	if loc := h.Get("Location"); loc != "" {
+		if out := rewriteEmbedURL(prefix, target.Host, loc); out != loc {
+			h.Set("Location", out)
+		}
+	}
+	for k, vs := range h {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	// stream as it arrives: an app's SSE lives here too
+	rc := http.NewResponseController(w)
+	buf := make([]byte, 32<<10)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				break
+			}
+			rc.Flush()
+		}
+		if rerr != nil {
+			break
+		}
+	}
 	return true
 }
 

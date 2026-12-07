@@ -199,6 +199,72 @@ static NSString *deckDownloadDestination(NSString *suggested) {
 @interface MacJSDelegate : NSObject <WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate>
 @end
 
+static void deckEvalMain(NSString *js) {
+    if (!gDeckMainWebView || !js) return;
+    [gDeckMainWebView evaluateJavaScript:js completionHandler:nil];
+}
+
+static BOOL deckInMainTopStrip(NSPoint screenPt) {
+    if (!gDeckMainWindow || !gDeckMainWindow.visible || gDeckMainWindow.miniaturized) return NO;
+    NSRect f = gDeckMainWindow.frame;
+    NSRect strip = NSMakeRect(NSMinX(f), NSMaxY(f) - 84, NSWidth(f), 84);
+    return NSPointInRect(screenPt, strip);
+}
+
+// DeckPopupDelegate watches dragged popup app windows: dropping one onto the
+// main window's top bar docks it back into #apptab-bar as an in-window tab.
+@interface DeckPopupDelegate : NSObject <NSWindowDelegate>
+@end
+@implementation DeckPopupDelegate {
+    NSMutableSet *_watching;
+}
++ (instancetype)shared {
+    static DeckPopupDelegate *inst = nil;
+    if (!inst) inst = [DeckPopupDelegate new];
+    return inst;
+}
+- (void)pollDragEnd:(NSWindow *)pop {
+    if (!pop.visible || !([NSEvent pressedMouseButtons] & 1)) {
+        [_watching removeObject:pop];
+        deckEvalMain(@"window.__appdeckDockHighlight?.(false)");
+        if (pop.visible && deckInMainTopStrip([NSEvent mouseLocation])) {
+            WKWebView *wv = [pop.contentView isKindOfClass:[WKWebView class]] ? (WKWebView *)pop.contentView : nil;
+            NSString *url = wv.URL.absoluteString ?: @"";
+            [pop close];
+            [gDeckMainWindow makeKeyAndOrderFront:nil];
+            if (url.length > 0) {
+                NSData *d = [NSJSONSerialization dataWithJSONObject:@[url] options:0 error:nil];
+                if (d) {
+                    NSString *arr = [[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] autorelease];
+                    deckEvalMain([NSString stringWithFormat:@"window.__appdeckDockURL?.(%@[0])", arr]);
+                }
+            }
+        }
+        return;
+    }
+    deckEvalMain(deckInMainTopStrip([NSEvent mouseLocation])
+        ? @"window.__appdeckDockHighlight?.(true)"
+        : @"window.__appdeckDockHighlight?.(false)");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        [self pollDragEnd:pop];
+    });
+}
+- (void)windowDidMove:(NSNotification *)notification {
+    NSWindow *pop = notification.object;
+    if (![pop isKindOfClass:[NSWindow class]] || pop == gDeckMainWindow) return;
+    if (!([NSEvent pressedMouseButtons] & 1)) return;
+    BOOL over = deckInMainTopStrip([NSEvent mouseLocation]);
+    deckEvalMain(over ? @"window.__appdeckDockHighlight?.(true)" : @"window.__appdeckDockHighlight?.(false)");
+    if (!_watching) _watching = [NSMutableSet new];
+    if (over && ![_watching containsObject:pop]) {
+        [_watching addObject:pop];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [self pollDragEnd:pop];
+        });
+    }
+}
+@end
+
 @implementation MacJSDelegate
 // window.open() from the dashboard (the apps' Open buttons): WKWebView shows
 // nothing and returns nil without this method, so "apps are not opening in
@@ -217,9 +283,15 @@ static NSString *deckDownloadDestination(NSString *suggested) {
     wv.UIDelegate = webView.UIDelegate;
     wv.navigationDelegate = webView.navigationDelegate;
     pop.contentView = wv;
-    [pop center];
+    if (windowFeatures.x != nil || windowFeatures.y != nil) {
+        NSPoint mouse = [NSEvent mouseLocation];
+        [pop setFrameTopLeftPoint:NSMakePoint(mouse.x - 140, mouse.y + 16)];
+    } else {
+        [pop center];
+    }
     [pop makeKeyAndOrderFront:nil];
     pop.releasedWhenClosed = NO;
+    pop.delegate = [DeckPopupDelegate shared];
     deckAddWindow(pop); // app windows follow the transparency knob too
     return wv;
 }
@@ -495,9 +567,11 @@ void deckOpenAppURL(const char *url) {
 // actions. "Quit AppDeck" carries no target — terminate: lands in
 // applicationShouldTerminate: (the Go bridge), like the menu bar item.
 // DeckWindowHandler — page-initiated window controls. With the
-// transparent titlebar the system's double-click-to-zoom is dead (the
-// webview covers the titlebar views), so the dashboard double-clicks its
-// glass header and this performs the standard zoom (fit the screen).
+// transparent titlebar, WKWebView covers the titlebar views so both
+// system window dragging and double-click-to-zoom are swallowed by the
+// webview. The dashboard delegates both from its top panel (header,
+// #apptab-bar, .sb-brand): double-click zooms, and pointer drag calls
+// performWindowDragWithEvent:.
 @interface DeckWindowHandler : NSObject <WKScriptMessageHandler>
 @end
 @implementation DeckWindowHandler
@@ -510,6 +584,22 @@ void deckOpenAppURL(const char *url) {
     NSString *action = body[@"action"] ?: @"";
     if ([action isEqualToString:@"zoom"] && gDeckMainWindow) {
         [gDeckMainWindow zoom:nil];
+    } else if ([action isEqualToString:@"drag"] && gDeckMainWindow) {
+        NSEvent *ev = [NSApp currentEvent];
+        if (ev && ev.type == NSEventTypeLeftMouseDragged) {
+            ev = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                    location:ev.locationInWindow
+                               modifierFlags:ev.modifierFlags
+                                   timestamp:ev.timestamp
+                                windowNumber:ev.windowNumber
+                                     context:nil
+                                 eventNumber:ev.eventNumber
+                                  clickCount:1
+                                    pressure:1.0];
+        }
+        if (ev && ev.type == NSEventTypeLeftMouseDown) {
+            [gDeckMainWindow performWindowDragWithEvent:ev];
+        }
     }
 }
 @end

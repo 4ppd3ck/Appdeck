@@ -899,7 +899,7 @@
   .hdr-legacy { display: none; } /* sidebar owns these now; DOM kept as dispatch targets */
   /* Workspace dialogs render IN the content flow: the sidebar stays, the
      cards give way, and the tool takes the whole sheet — no popup layer. */
-  body.page-open #groups, body.page-open #hero-strip, body.page-open #tour-strip { display: none; }
+  body.page-open #groups, body.page-open #hero-strip, body.page-open #tour-strip, body.page-open #update-banner { display: none; }
   #page-area .modal {
     width: 100%; max-width: none; max-height: none; height: auto; min-height: 62vh;
     border-radius: var(--radius); border: 1px solid var(--border);
@@ -922,6 +922,41 @@
   #hero-strip[hidden] { display: none; }
   #tour-strip .ts-step { display: flex; align-items: center; gap: 6px; }
   #tour-strip .ts-x { margin-left: auto; }
+  /* Update banner: a release is ready, or one is installed and waiting for
+     its restart — the one-click strip under the header (Prism-style). */
+  #update-banner {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    background: rgb(var(--accent-rgb, 124 120 255) / .10);
+    border: 1px solid rgb(var(--accent-rgb, 124 120 255) / .35);
+    border-radius: var(--radius); padding: 10px 14px; margin-bottom: 14px; font-size: 13px;
+  }
+  #update-banner[hidden] { display: none; }
+  #update-banner .ub-icon {
+    width: 32px; height: 32px; border-radius: 9px; flex: none; display: grid; place-items: center;
+    color: var(--accent); background: rgb(var(--accent-rgb, 124 120 255) / .16);
+  }
+  #update-banner .ub-copy { flex: 1 1 auto; min-width: 220px; }
+  #update-banner .ub-copy b { font-weight: 650; }
+  #update-banner-whatsnew { color: var(--accent); margin-left: 6px; }
+  #update-banner .ub-x { min-width: 28px; min-height: 28px; padding: 2px 6px; }
+  /* About section: Prism-style hero above the deck facts card. */
+  .about-hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px 0 8px; }
+  .about-logo { width: 76px; height: 76px; border-radius: 18px; }
+  .about-name { font: 650 24px/1.2 var(--font-display); letter-spacing: -.02em; margin-top: 12px; }
+  .about-version { color: var(--muted); font-size: 13px; margin-top: 3px; overflow-wrap: anywhere; }
+  .about-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
+  .about-desc, .about-fine { text-align: center; margin: 6px auto 0; }
+  .about-desc { max-width: 480px; }
+  .about-fine { font-size: 12px; }
+  .about-oss { text-align: center; font-size: 12.5px; margin: 10px 0 0; }
+  .about-oss a { color: var(--accent); }
+  /* What's new: the release-notes reader opened from About and the banner. */
+  .whatsnew-body {
+    margin: 0; padding: 10px 12px; max-height: 300px; overflow: auto;
+    font: 12.5px/1.55 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
+  }
+  #whatsnew-link { color: var(--accent); font-size: 12.5px; overflow-wrap: anywhere; }
   /* Spectral burst: a card that just came up healthy pulses the beam once. */
   @keyframes spectrumburst {
     0% { box-shadow: 0 0 0 0 rgb(var(--accent-rgb, 124 120 255) / .55), var(--shadow); }
@@ -1105,6 +1140,8 @@
   .apptab:hover { border-color: var(--btn-hover-border); }
   .apptab.active { border-color: var(--accent); color: var(--accent); }
   .apptab.dragging { opacity: .45; cursor: grabbing; }
+  .apptab.detaching { opacity: .8; transform: translateY(4px) scale(1.04); border-color: var(--accent); box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+  #apptab-bar.dock-target, header.dock-target { outline: 2px dashed var(--accent); outline-offset: -2px; }
   .apptab .x { color: var(--muted); font-size: 12px; padding: 0 1px; }
   .apptab .x:hover { color: var(--red); }
   #apptab-frames { flex: 1; position: relative; background: var(--panel-2); }

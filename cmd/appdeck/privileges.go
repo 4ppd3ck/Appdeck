@@ -276,6 +276,9 @@ type launcherSettings struct {
 	// permission dialog (permissions.go): the operator answers for every
 	// card once, up front. Declared permissions still feed the sandbox.
 	SkipPermissionPrompts bool `json:"skipPermissionPrompts,omitempty"`
+	// DashboardPort overrides the default 9090 port on next launch (when PORT
+	// env var is unset). 0 or nil keeps 9090; 1024–65535 sets a custom port.
+	DashboardPort *int `json:"dashboardPort,omitempty"`
 	// TrayIcon shows the menu bar / notification-area companion (default
 	// on — nil keeps it). Turning it off live hides the icon on macOS and
 	// restores close-to-quit; Windows and Linux take it on their next
@@ -389,6 +392,7 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 		ImportExpandBytes *int64  `json:"importExpandBytes"`
 		ImportHTMLBytes   *int64  `json:"importHTMLBytes"`
 		StartWaitSeconds  *int    `json:"startWaitSeconds"`
+		DashboardPort     *int    `json:"dashboardPort"`
 	}
 	readBodyInto(r, &patch)
 	req := s.loadLauncherSettings()
@@ -431,6 +435,19 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.StartWaitSeconds = patch.StartWaitSeconds
+	}
+	if patch.DashboardPort != nil {
+		p := *patch.DashboardPort
+		if p != 0 && (p < 1024 || p > 65535) {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("dashboardPort %d invalid — use 1024–65535 (or 0 for default 9090)", p)})
+			return
+		}
+		if p == 0 {
+			req.DashboardPort = nil
+		} else {
+			req.DashboardPort = &p
+		}
 	}
 	if patch.ImportBodyBytes != nil || patch.ImportExpandBytes != nil || patch.ImportHTMLBytes != nil {
 		if err := validateLimits(

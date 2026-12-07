@@ -438,6 +438,14 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A bare /api/ path requested from inside an embedded app's page is that
+	// app's route even where the deck has one of the same name (the deck's
+	// /api/permissions answered for an app's own, and the app's tab rendered
+	// nothing). The app answers first; the deck's handler below still runs
+	// when the app has no such route.
+	if s.embedAppFirst(w, r) {
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && (path == "/" || path == "/index.html"):
 		s.serveIndex(w)
@@ -534,6 +542,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		out.OK = true
 		out.Version = launcherVersion
 		out.Started = procStartedAt
+		out.Release, out.PendingRelease = s.releaseState()
 		if embeddedBuild {
 			out.Mode = "single-file"
 			out.DataDir = s.cfg.DataDir

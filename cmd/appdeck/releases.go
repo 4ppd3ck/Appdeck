@@ -252,6 +252,7 @@ func fetchGitHubReleaseList(owner, repo string) ([]ghReleaseInfo, error) {
 			if readErr == nil && resp.StatusCode == http.StatusOK {
 				var payload []struct {
 					TagName string         `json:"tag_name"`
+					Body    string         `json:"body"`
 					Assets  []releaseAsset `json:"assets"`
 				}
 				if json.Unmarshal(body, &payload) == nil {
@@ -260,7 +261,9 @@ func fetchGitHubReleaseList(owner, repo string) ([]ghReleaseInfo, error) {
 						if strings.TrimSpace(p.TagName) == "" {
 							continue
 						}
-						out = append(out, ghReleaseInfo{Tag: p.TagName, Assets: usableAssets(p.Assets)})
+						// The body rides along: the list is where the update
+						// check reads its release, and "What's new" needs it.
+						out = append(out, ghReleaseInfo{Tag: p.TagName, Assets: usableAssets(p.Assets), Body: p.Body})
 					}
 					if len(out) > 0 {
 						return out, nil

@@ -45,23 +45,28 @@ const (
 	updateGitHubRepo  = "Appdeck"
 )
 
-// spawnRestartLauncher starts the (already swapped-in) launcher executable
-// as a detached child carrying --restart, then shuts this process down. The
-// child's --restart flag makes it wait for the dashboard port to free before
-// booting, so the hand-off never trips the "launcher already running" guard.
-// Works for every platform's release shape: the exe path is whatever
-// os.Executable reports (bare binary, Contents/MacOS/AppDeck, AppDeck.exe).
-func (s *Server) spawnRestartLauncher() error {
+// startRestartLauncher starts the (already swapped-in) launcher executable
+// as a detached child carrying --restart and returns the hand-off that
+// finishes the restart. The child's --restart flag makes it wait for the
+// dashboard port to free before booting, so the hand-off never trips the
+// "launcher already running" guard. Works for every platform's release
+// shape: the exe path is whatever os.Executable reports (bare binary,
+// Contents/MacOS/AppDeck, AppDeck.exe).
+//
+// Two steps so a reply can sit between them: an error here means nothing
+// was started and the launcher stays up to serve it; the returned hand-off
+// shuts this process down and is called only once that reply is on the wire.
+func (s *Server) startRestartLauncher() (func(), error) {
 	exePath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("cannot locate the launcher executable: %v", err)
+		return nil, fmt.Errorf("cannot locate the launcher executable: %v", err)
 	}
 	if _, err := os.Stat(exePath); err != nil {
-		return fmt.Errorf("the launcher executable %s is gone: %v", exePath, err)
+		return nil, fmt.Errorf("the launcher executable %s is gone: %v", exePath, err)
 	}
 	handled, err := spawnRestartViaOpen(exePath)
 	if err != nil {
-		return err // no shutdown started: the launcher stays up to serve the error
+		return nil, err // no shutdown started: the launcher stays up to serve the error
 	}
 	if !handled {
 		cmd := exec.Command(exePath, "--restart")
@@ -73,12 +78,31 @@ func (s *Server) spawnRestartLauncher() error {
 			cmd.Stdout, cmd.Stderr = f, f
 		}
 		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("starting the new launcher: %v", err)
+			return nil, fmt.Errorf("starting the new launcher: %v", err)
 		}
 	}
-	// The child holds the port-wait; the parent's clean shutdown stops the
-	// managed apps and exits, releasing the port for the child to take over.
-	go s.beginShutdown("restarting after launcher update")
+	return s.finishRestart, nil
+}
+
+// finishRestart is the second half of a restart hand-off: the child holds
+// the port-wait, and this launcher's clean shutdown stops the managed apps
+// and exits, releasing the port for the child to take over. The short delay
+// keeps the caller's reply ahead of the exit.
+func (s *Server) finishRestart() {
+	go func() {
+		time.Sleep(600 * time.Millisecond)
+		s.beginShutdown("restarting after launcher update")
+	}()
+}
+
+// spawnRestartLauncher starts the new launcher and shuts this one down with
+// no reply in between (POST /api/restart).
+func (s *Server) spawnRestartLauncher() error {
+	finish, err := s.startRestartLauncher()
+	if err != nil {
+		return err
+	}
+	finish()
 	return nil
 }
 
@@ -186,6 +210,11 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 	case "commit":
 		var req struct {
 			Token string `json:"token"`
+			// Restart relaunches the swapped-in launcher as soon as the
+			// install has succeeded — the dashboard's one-click "Restart &
+			// update". The relaunch is started before this reply so a failure
+			// to launch can be reported; the shut-down follows the reply.
+			Restart bool `json:"restart"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "reading request: " + err.Error()})
@@ -196,7 +225,19 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "note": note})
+		_, pending := s.releaseState()
+		out := map[string]any{"ok": true, "note": note, "pendingRelease": pending}
+		if req.Restart {
+			if finish, rerr := s.startRestartLauncher(); rerr != nil {
+				// Installed, but still the old launcher: say so instead of
+				// leaving the dashboard polling for a relaunch that never came.
+				out["restartError"] = rerr.Error()
+			} else {
+				out["restarting"] = true
+				defer finish()
+			}
+		}
+		s.writeJSON(w, http.StatusOK, out)
 		return
 	case "cancel":
 		var req struct {
@@ -219,6 +260,7 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var prefix string
+	var releaseTag string // GitHub channel: the release the package came from
 	restartAfter := false
 	switch {
 	case qs["url"] != "":
@@ -261,7 +303,7 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		var err error
 		if req.Source == "github" {
-			body, prefix, err = s.updateGitHubZip(req.Tag, time.Duration(req.Stall)*time.Minute)
+			body, prefix, releaseTag, err = s.updateGitHubZip(req.Tag, time.Duration(req.Stall)*time.Minute)
 		} else {
 			body, prefix, err = resolveLocalUpdateSource(req.Path)
 		}
@@ -283,7 +325,7 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		token, err := s.stageLauncherUpdate(body, prefix)
+		token, err := s.stageLauncherUpdate(body, prefix, releaseTag)
 		if err != nil {
 			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -294,7 +336,7 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	note, err := s.installLauncherUpdate(body)
+	note, err := s.installLauncherUpdate(body, releaseTag)
 	if err != nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -322,11 +364,12 @@ type stagedLauncherUpdate struct {
 	token      string
 	body       []byte
 	prefix     string
+	tag        string // GitHub release the package came from; "" for a local one
 	expiresAt  time.Time
 	committing bool
 }
 
-func (s *Server) stageLauncherUpdate(body []byte, prefix string) (string, error) {
+func (s *Server) stageLauncherUpdate(body []byte, prefix, tag string) (string, error) {
 	var random [16]byte
 	if _, err := crand.Read(random[:]); err != nil {
 		return "", fmt.Errorf("creating staged update token: %w", err)
@@ -334,7 +377,7 @@ func (s *Server) stageLauncherUpdate(body []byte, prefix string) (string, error)
 	token := hex.EncodeToString(random[:])
 	s.updateStageMu.Lock()
 	staged := &stagedLauncherUpdate{
-		token: token, body: body, prefix: prefix,
+		token: token, body: body, prefix: prefix, tag: tag,
 		expiresAt: time.Now().Add(30 * time.Minute),
 	}
 	s.updateStage = staged
@@ -385,7 +428,7 @@ func (s *Server) commitStagedLauncherUpdate(token string) (string, error) {
 	staged.committing = true
 	s.updateStageMu.Unlock()
 
-	note, err := s.installLauncherUpdate(staged.body)
+	note, err := s.installLauncherUpdate(staged.body, staged.tag)
 	s.updateStageMu.Lock()
 	if s.updateStage == staged {
 		if err != nil {
@@ -424,7 +467,13 @@ func validateLauncherUpdateArchive(body []byte) error {
 // best asset for this platform, and whether it equals the running version.
 // ?tag=<tag> previews a specific (possibly older) release.
 func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"ok": true, "current": launcherVersion, "repo": updateGitHubOwner + "/" + updateGitHubRepo}
+	running, pending := s.releaseState()
+	out := map[string]any{
+		"ok": true, "current": launcherVersion, "repo": updateGitHubOwner + "/" + updateGitHubRepo,
+		"runningRelease": running,         // what this process runs ("" for a dev build)
+		"pendingRelease": pending,         // installed by this process, running after a restart
+		"runningFlavor":  runningFlavor(), // the line this install is on
+	}
 	// The tag list doubles as the downgrade dropdown — newest first.
 	list, listErr := fetchGitHubReleaseList(updateGitHubOwner, updateGitHubRepo)
 	latest := ""
@@ -434,13 +483,22 @@ func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 			tags = append(tags, rel.Tag)
 		}
 		out["releases"] = tags
-		if len(tags) > 0 {
-			latest = tags[0]
+		// latest is line-relative: an all-in-one install compares against the
+		// newest aio- release, a plain launcher against the newest plain one —
+		// the other line's newer tag is not an update this install should be
+		// told it is missing.
+		if rel, ok := newestReleaseForFlavor(list, runningFlavor()); ok {
+			latest = rel.Tag
 		}
 	}
 	want := strings.TrimSpace(parseQuery(r.RequestURI)["tag"])
 	if want == "" && len(list) > 0 {
-		want = list[0].Tag // the newest
+		// Default to the newest release on this install's own line: an
+		// all-in-one build is offered the newest aio- release, a plain
+		// launcher the newest plain one.
+		if rel, ok := newestReleaseForFlavor(list, runningFlavor()); ok {
+			want = rel.Tag
+		}
 	}
 	if want == "" {
 		// No list at all (quota spent, page scrape empty): fall back to the
@@ -456,7 +514,7 @@ func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusOK, out)
 			return
 		}
-		fillUpdateCheck(out, rel, rel.Tag)
+		s.fillUpdateCheck(out, rel, rel.Tag)
 		s.writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -466,7 +524,7 @@ func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusOK, out)
 		return
 	}
-	fillUpdateCheck(out, rel, latest)
+	s.fillUpdateCheck(out, rel, latest)
 	s.writeJSON(w, http.StatusOK, out)
 }
 
@@ -474,8 +532,10 @@ func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 // platform-specific asset to a check response. Notes carries the release
 // body (markdown, as GitHub published it) when the API path provided one —
 // the quota-free scrape path has no body and the dialog shows only the
-// release-page link for it.
-func fillUpdateCheck(out map[string]any, rel *ghReleaseInfo, latest string) {
+// release-page link for it. flavor/flavorMismatch name the picked build's
+// line (its asset marker, else the tag) against the running install (plain
+// vs all-in-one) so the dialog can warn about a cross-line pick.
+func (s *Server) fillUpdateCheck(out map[string]any, rel *ghReleaseInfo, latest string) {
 	out["found"] = true
 	out["tag"] = rel.Tag
 	if notes := strings.TrimSpace(rel.Body); notes != "" {
@@ -489,14 +549,20 @@ func fillUpdateCheck(out map[string]any, rel *ghReleaseInfo, latest string) {
 		"/releases/tag/" + url.PathEscape(rel.Tag)
 	out["platform"] = runtime.GOOS
 	out["architecture"] = runtime.GOARCH
-	out["upToDate"] = updateUpToDate(rel.Tag)
-	ranked := rankReleaseAssets(rel.Assets, runtime.GOOS, runtime.GOARCH)
+	out["upToDate"] = s.updateUpToDate(rel.Tag)
+	ranked := rankLauncherAssets(rel.Assets, runningFlavor())
 	if len(ranked) == 0 {
 		out["asset"] = nil
 		out["error"] = fmt.Sprintf("release %s carries no build for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
 		return
 	}
 	a := ranked[0]
+	// The line of what would actually be installed. An older allinone-named
+	// build filed under a plain tag is still the all-in-one line — the asset's
+	// marker outranks the tag, so it is not warned about as a cross-line pick.
+	flavor := assetFlavor(a.Name, rel.Tag)
+	out["flavor"] = flavor
+	out["flavorMismatch"] = flavor != runningFlavor()
 	out["asset"] = map[string]any{"name": a.Name, "size": a.Size, "url": a.URL}
 }
 
@@ -515,17 +581,25 @@ func resolveGitHubRelease(tag string, list []ghReleaseInfo) (*ghReleaseInfo, err
 
 // updateGitHubZip downloads the GitHub channel's selected release — the
 // newest by default, or exactly the tag the user picked (downgrades are the
-// point of the picker) — as update zip bytes. The prefix names the source
-// for the response note and flags a downgrade against the list's newest.
-func (s *Server) updateGitHubZip(tag string, stall time.Duration) ([]byte, string, error) {
+// point of the picker) — as update zip bytes, and names the tag it resolved
+// to so the install can be recorded as that release. The prefix names the
+// source for the response note and flags a downgrade against the list's newest.
+func (s *Server) updateGitHubZip(tag string, stall time.Duration) ([]byte, string, string, error) {
 	list, _ := fetchGitHubReleaseList(updateGitHubOwner, updateGitHubRepo)
+	// No tag given: stay on this install's own release line (plain vs
+	// all-in-one) — the same default the update check uses.
+	if strings.TrimSpace(tag) == "" && len(list) > 0 {
+		if rel, ok := newestReleaseForFlavor(list, runningFlavor()); ok {
+			tag = rel.Tag
+		}
+	}
 	rel, err := resolveGitHubRelease(tag, list)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s", updateGitHubError(err))
+		return nil, "", "", fmt.Errorf("%s", updateGitHubError(err))
 	}
-	ranked := rankReleaseAssets(rel.Assets, runtime.GOOS, runtime.GOARCH)
+	ranked := rankLauncherAssets(rel.Assets, runningFlavor())
 	if len(ranked) == 0 {
-		return nil, "", fmt.Errorf("release %s carries no build for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
+		return nil, "", "", fmt.Errorf("release %s carries no build for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
 	}
 	// stall bounds the whole download (the update dialog's "give up after"
 	// selector; 0 = the HTTP client's own 30-minute cap). The import fetch
@@ -540,21 +614,23 @@ func (s *Server) updateGitHubZip(tag string, stall time.Duration) ([]byte, strin
 	body, _, err := fetchForImportCtx(fetchCtx, ranked[0].URL, nil)
 	if err != nil {
 		if fetchCtx.Err() == context.DeadlineExceeded {
-			return nil, "", fmt.Errorf("downloading %s timed out after %s — retry with a bigger timeout in the update dialog", ranked[0].Name, stall)
+			return nil, "", "", fmt.Errorf("downloading %s timed out after %s — retry with a bigger timeout in the update dialog", ranked[0].Name, stall)
 		}
-		return nil, "", fmt.Errorf("downloading %s: %v", ranked[0].Name, err)
+		return nil, "", "", fmt.Errorf("downloading %s: %v", ranked[0].Name, err)
 	}
 	// Same verification imported prebuilts get: against the release's
 	// checksum (per-asset .sha256 sidecar or the SHA256SUMS bundle
 	// release.sh publishes) — the zip replaces the launcher binary.
 	if err := verifyReleaseChecksum(rel, ranked[0], body, nil); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	prefix := fmt.Sprintf("GitHub release %s (%s)", rel.Tag, ranked[0].Name)
-	if len(list) > 0 && list[0].Tag != rel.Tag {
-		prefix += " — downgrade from " + list[0].Tag
+	// Downgrade is a within-line notion: the other line's newer tag is not a
+	// version this install gave up.
+	if newest, ok := newestReleaseForFlavor(list, runningFlavor()); ok && newest.Tag != rel.Tag {
+		prefix += " — downgrade from " + newest.Tag
 	}
-	return body, prefix, nil
+	return body, prefix, rel.Tag, nil
 }
 
 // updateGitHubError translates the shared GitHub client's failures into what
@@ -567,12 +643,193 @@ func updateGitHubError(err error) string {
 	return err.Error()
 }
 
-// updateUpToDate reports whether the running launcher already is the release
-// tag. Versions here are build dates (or "dev" for a plain go build), so the
-// honest comparison is exact-match equality — anything else is reported as
-// "this release differs from what is running" and the user decides.
+// ---- release flavors --------------------------------------------------------
+// The repo publishes two lines of releases, told apart by the tag: plain
+// tags (v0.7.0) carry the launcher alone with the dashboard beside it
+// (folder mode), aio- tags carry the everything-inside single-file build.
+// An install must be offered its own line by default — swapping an
+// all-in-one launcher for the plain one (or the reverse) changes where the
+// deck lives. Asset names are no reliable flavor signal (a release can carry
+// both lines' artifacts), so the update channel prefers the running flavor's
+// naming — release.sh marks the single-file builds appdeck-aio-… (older
+// releases spelled it allinone) — and the tag decides which line a pick
+// belongs to.
+
+// releaseFlavor names a release's line: "aio" for the aio- prefixed tags,
+// "plain" for everything else.
+func releaseFlavor(tag string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), "aio-") {
+		return "aio"
+	}
+	return "plain"
+}
+
+// allInOneAssetName reports whether an asset's name marks it as the
+// everything-inside build. release.sh carries the marker as a whole token —
+// appdeck-aio-… today, appdeck-allinone-… on older releases — and both spellings
+// count, so an old release still updates in place. Token match (the same
+// tokenizer the ranking uses) keeps "aio" inside another word from matching.
+func allInOneAssetName(name string) bool {
+	for _, t := range releaseNameTokens(strings.ToLower(name)) {
+		if t == "aio" || t == "allinone" {
+			return true
+		}
+	}
+	return false
+}
+
+// assetFlavor names the line of a release asset: the all-in-one line when its
+// name carries the marker (aio today, allinone on releases before the
+// rename), else the release tag's line.
+func assetFlavor(name, tag string) string {
+	if allInOneAssetName(name) {
+		return "aio"
+	}
+	return releaseFlavor(tag)
+}
+
+// rankLauncherAssets ranks the update channel's assets for this platform and
+// puts the running flavor's build first. A release that carries both lines'
+// artifacts hands rankReleaseAssets two equally good platform zips — the
+// alphabetically smaller single-file name would lead for every install, plain
+// or not — so the flavor decides which one leads.
+func rankLauncherAssets(assets []releaseAsset, flavor string) []releaseAsset {
+	ranked := rankReleaseAssets(assets, runtime.GOOS, runtime.GOARCH)
+	if len(ranked) < 2 {
+		return ranked
+	}
+	matching := make([]releaseAsset, 0, len(ranked))
+	other := make([]releaseAsset, 0, len(ranked))
+	for _, a := range ranked {
+		if allInOneAssetName(a.Name) == (flavor == "aio") {
+			matching = append(matching, a)
+		} else {
+			other = append(other, a)
+		}
+	}
+	return append(matching, other...)
+}
+
+// runningFlavor is this build's line: the single-file build packs its apps
+// inside (the all-in-one), folder mode is the plain launcher.
+func runningFlavor() string {
+	if embeddedBuild {
+		return "aio"
+	}
+	return "plain"
+}
+
+// newestReleaseForFlavor returns the list's newest entry (newest first) on
+// the given line. When that line has no release (yet), the newest overall is
+// returned — the dialog and banner warn about the mismatch instead of
+// hiding that a release exists.
+func newestReleaseForFlavor(list []ghReleaseInfo, flavor string) (ghReleaseInfo, bool) {
+	if len(list) == 0 {
+		return ghReleaseInfo{}, false
+	}
+	for _, rel := range list {
+		if releaseFlavor(rel.Tag) == flavor {
+			return rel, true
+		}
+	}
+	return list[0], true
+}
+
+// updateUpToDate matches a release tag against the launcher's build stamps:
+// the version (a build date, or "dev" for a plain go build) or the release
+// tag the build was cut for. Anything else differs from what was built —
+// whether it is what is *running* is for the Server method to say.
 func updateUpToDate(tag string) bool {
-	return tag == launcherVersion
+	return tag == launcherVersion || tag == launcherRelease
+}
+
+// updateUpToDate reports whether the running launcher already is the release
+// tag: the build stamps say so, or a self-update recorded this tag for this
+// executable and a process other than this one installed it.
+func (s *Server) updateUpToDate(tag string) bool {
+	if updateUpToDate(tag) {
+		return true
+	}
+	running, _ := s.releaseState()
+	return tag != "" && tag == running
+}
+
+// installedReleaseFile is the record a self-update leaves in the data
+// directory: which release tag the swapped-in package came from.
+const installedReleaseFile = "launcher-release.json"
+
+// installedRelease is that record. Exe ties it to one launcher install (a
+// dev build and a release build may share a data directory); PID/StartedAt
+// identify the process that did the install, so the launcher can tell "I
+// installed this and still run the old binary" (a restart is pending) from
+// "I was started from that package".
+type installedRelease struct {
+	Tag       string `json:"tag"`
+	Exe       string `json:"exe"`
+	PID       int    `json:"pid"`
+	StartedAt int64  `json:"startedAt"`
+}
+
+// launcherExePath is os.Executable with symlinks resolved, or "" when it
+// cannot be determined.
+func launcherExePath() string {
+	exePath, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	return filepath.Clean(exePath)
+}
+
+// recordInstalledRelease remembers that the package just swapped in came
+// from the given release tag. Best effort: the install itself is already
+// complete, so a failure is logged and the tag simply stays unknown.
+func (s *Server) recordInstalledRelease(tag string) {
+	if tag == "" {
+		return
+	}
+	rec := installedRelease{Tag: tag, Exe: launcherExePath(), PID: os.Getpid(), StartedAt: procStartedAt}
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err == nil {
+		err = os.MkdirAll(s.cfg.DataDir, 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(s.cfg.DataDir, installedReleaseFile), append(data, '\n'), 0o644)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "launcher: recording release %s: %v (the update check will not recognize this build as that release)\n", tag, err)
+	}
+}
+
+// releaseState reports what this launcher knows about the release it runs.
+// running is the tag this process was started from: the build's own stamp,
+// else a recorded install by an earlier process. pending is the tag of a
+// package this very process installed — on disk, running only after a
+// restart.
+func (s *Server) releaseState() (running, pending string) {
+	running = launcherRelease
+	data, err := os.ReadFile(filepath.Join(s.cfg.DataDir, installedReleaseFile))
+	if err != nil {
+		return running, ""
+	}
+	var rec installedRelease
+	if json.Unmarshal(data, &rec) != nil || rec.Tag == "" {
+		return running, ""
+	}
+	if exe := launcherExePath(); exe != "" && rec.Exe != exe {
+		return running, "" // another launcher install shares this data directory
+	}
+	if rec.PID == os.Getpid() && rec.StartedAt == procStartedAt {
+		// This process swapped the package in and still runs the old binary,
+		// whose tag is only the build stamp above.
+		return running, rec.Tag
+	}
+	if running == "" {
+		running = rec.Tag
+	}
+	return running, ""
 }
 
 // resolveLocalUpdateSource turns a dev-supplied path into update zip bytes.
@@ -764,8 +1021,9 @@ func zipUpdateDir(dir, root string) ([]byte, error) {
 // beside the launcher). Updating an embedded install with a folder-mode zip
 // switches it to folder mode: the live deck is materialized into the
 // registry beside the executable first (materializeFolderDeck), so the
-// smaller release zip works without emptying the deck.
-func (s *Server) installLauncherUpdate(body []byte) (string, error) {
+// smaller release zip works without emptying the deck. A GitHub package is
+// recorded as its release tag once in place (recordInstalledRelease).
+func (s *Server) installLauncherUpdate(body []byte, releaseTag string) (string, error) {
 	if detectArchiveFormat(body) != "zip" {
 		return "", fmt.Errorf("send a zip containing the new launcher (a bare binary or an AppDeck.app bundle)")
 	}
@@ -849,6 +1107,7 @@ func (s *Server) installLauncherUpdate(body []byte) (string, error) {
 		// Gatekeeper checks the modified bundle on next start.
 		_ = exec.Command("codesign", "--force", "-s", "-", exePath).Run()
 	}
+	s.recordInstalledRelease(releaseTag)
 	note := "launcher updated — restart AppDeck to run the new version"
 	if runtime.GOOS == "windows" {
 		note += " (the previous binary is removed on restart)"

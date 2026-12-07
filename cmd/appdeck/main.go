@@ -28,11 +28,13 @@ package main
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"os/signal"
 	"runtime"
 	"slices"
@@ -95,6 +97,17 @@ func main() {
 		return
 	}
 	cfg := DefaultConfig()
+	if os.Getenv("PORT") == "" {
+		if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "launcher.json")); err == nil {
+			var ls struct {
+				DashboardPort *int `json:"dashboardPort"`
+			}
+			if json.Unmarshal(raw, &ls) == nil && ls.DashboardPort != nil && *ls.DashboardPort >= 1024 && *ls.DashboardPort <= 65535 {
+				cfg.Port = *ls.DashboardPort
+			}
+		}
+	}
+	_ = os.WriteFile(filepath.Join(cfg.DataDir, "launcher.port"), []byte(strconv.Itoa(cfg.Port)), 0o644)
 	if guiBuild {
 		// windowsgui builds have no console; keep the output for launcher.log.
 		redirectOutputToLog(cfg.LogDir)

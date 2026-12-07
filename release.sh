@@ -23,7 +23,19 @@
 # — deleting an app folder and re-running removes it from the exe; adding a
 # folder adds it.
 #
-# Output in release/:
+#   RELEASE_TAG=v0.8.0 ./release.sh     stamp the release tag into the build.
+#                                       The launcher's update check reads it
+#                                       back to tell "up to date" from
+#                                       "differs" — a build knows only its
+#                                       build date otherwise, so a manually
+#                                       installed release would keep showing
+#                                       an update banner for itself.
+#
+# Output in release/ (the build's line is part of every artifact name:
+# appdeck-aio-<os>-<arch>.zip / AppDeck-aio-<os>-<arch>.zip for --all-in-one,
+# the same names without aio- for the default release. Releases before the
+# rename spelled the marker allinone; the launcher's update channel reads
+# both):
 #   packaged artifacts only: Windows zip / macOS .app / Linux .desktop bundle
 #   SHA256SUMS
 set -e
@@ -81,6 +93,11 @@ HOSTARCH=$(go env GOARCH)
 ERRFILE="$(mktemp)"
 
 LDFLAGS="-s -w -X main.launcherVersion=$(date +%Y-%m-%d)"
+# RELEASE_TAG names the release these builds are cut for; the update check
+# reads the stamp back to recognize the build as that release.
+if [ -n "${RELEASE_TAG:-}" ]; then
+  LDFLAGS="$LDFLAGS -X main.launcherRelease=$RELEASE_TAG"
+fi
 
 # copy_assets <src-dir> <dest-dir> — runtime files only (html/css/js/data/…).
 copy_assets() {
@@ -232,7 +249,7 @@ zip_stage() {
 # unable to open…") and it can show no icon; with it, AppDeck drags into
 # /Applications and double-clicks like any Mac app.
 make_app_bundle() {
-    arch=$1 bin=$2 rtdir=$3
+    arch=$1 bin=$2 rtdir=$3 name=$4
     stage="$(mktemp -d)"
     app="$stage/AppDeck.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -272,7 +289,7 @@ PLIST
     if command -v codesign >/dev/null 2>&1; then
         codesign --force --sign - "$app" >/dev/null 2>&1 || true
     fi
-    archive "$stage" "AppDeck-darwin-$arch" AppDeck.app
+    archive "$stage" "$name" AppDeck.app
     rm -rf "$stage"
 }
 
@@ -280,7 +297,7 @@ PLIST
 # ship the XDG desktop entry + icon beside the binary so Linux and FreeBSD
 # desktops list AppDeck in application menus with its icon.
 make_linux_bundle() {
-    blos=$1 arch=$2 bin=$3 rtdir=$4
+    blos=$1 arch=$2 bin=$3 rtdir=$4 name=$5
     stage="$(mktemp -d)"
     cp "$bin" "$stage/appdeck"
     chmod +x "$stage/appdeck"
@@ -308,7 +325,7 @@ Log out and back in (or run \`update-desktop-database ~/.local/share/application
 and AppDeck appears in your applications menu with its icon.
 A Go toolchain is recommended: source apps rebuild on first start.
 TXT
-    archive "$stage" "AppDeck-$blos-$arch" appdeck appdeck.png appdeck.desktop INSTALL.txt index.html dashboard.css dashboard.js apps.json Apps
+    archive "$stage" "$name" appdeck appdeck.png appdeck.desktop INSTALL.txt index.html dashboard.css dashboard.js apps.json Apps
     rm -rf "$stage"
 }
 
@@ -321,13 +338,15 @@ for target in $TARGETS; do
     goarm=""
     case "$arch" in arm) goarm=7 ;; esac
     exe=""; [ "$os" = "windows" ] && exe=".exe"
-    if [ "$ALL_IN_ONE" = "1" ]; then
-        out="appdeck-allinone-$os-$arch$exe"
-        pkgname="appdeck-allinone-$os-$arch"
-    else
-        out="appdeck-$os-$arch$exe"
-        pkgname="appdeck-$os-$arch"
-    fi
+    # The single-file build's artifacts carry an aio- marker in every name —
+    # plain and single-file packages must never be mistaken for each other
+    # (the launcher's update channel reads the same marker to offer each
+    # install its own flavor; older releases spelled it allinone, which the
+    # updater still accepts).
+    pkgflavor=""
+    [ "$ALL_IN_ONE" = "1" ] && pkgflavor="aio-"
+    out="appdeck-$pkgflavor$os-$arch$exe"
+    pkgname="appdeck-$pkgflavor$os-$arch"
 
     echo "=== $os/$arch ==="
     BUILDDIR="$(mktemp -d)"
@@ -439,9 +458,9 @@ for target in $TARGETS; do
             else
                 zip_windows "$BIN" "$pkgname"
             fi ;;
-        darwin)  make_app_bundle "$arch" "$BIN" "$RTDIR" ;;
-        linux)   make_linux_bundle linux "$arch" "$BIN" "$RTDIR" ;;
-        freebsd) make_linux_bundle freebsd "$arch" "$BIN" "$RTDIR" ;;
+        darwin)  make_app_bundle "$arch" "$BIN" "$RTDIR" "AppDeck-${pkgflavor}darwin-$arch" ;;
+        linux)   make_linux_bundle linux "$arch" "$BIN" "$RTDIR" "AppDeck-${pkgflavor}linux-$arch" ;;
+        freebsd) make_linux_bundle freebsd "$arch" "$BIN" "$RTDIR" "AppDeck-${pkgflavor}freebsd-$arch" ;;
     esac
     [ -z "$RTDIR" ] || rm -rf "$RTDIR"
     RTDIR=""
@@ -460,7 +479,7 @@ fi
 cat "$OUT/SHA256SUMS"
 echo
 if [ "$ALL_IN_ONE" = "1" ]; then
-    echo "done. Ship the packaged appdeck-allinone-<os>-<arch> release."
+    echo "done. Ship the packaged appdeck-aio-<os>-<arch> release."
 else
     echo "done. Small launcher shipped — apps install separately (Import, or drop app.json folders into Apps/)."
     echo "Need the everything-inside build for a customer? ./release.sh --all-in-one"

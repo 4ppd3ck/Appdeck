@@ -19,6 +19,13 @@ let hostWindow = "browser"; // how this dashboard is hosted: native|app|browser|
 let hostOS = "";            // the launcher's OS (darwin/windows/linux) — gates OS-specific buttons
 let hostArch = "";          // the launcher's arch (amd64/arm64/386) — pre-flight platform checks
 let hostMode = "";          // "single-file" when every app lives inside the executable
+let hostStarted = 0;        // the serving launcher's boot time — a restart hands over to a new process
+let hostRelease = "";       // release tag the running launcher reports ("" for dev builds)
+// Update banner state, filled from /api/health (a pending install) and the
+// update checks (a ready release). The launcher-update block below installs
+// the renderer that turns this into the on-deck strip.
+const updateBannerState = { pending: "", running: "", check: null };
+let renderUpdateBanner = () => {};
 
 // Where apps open on "Open": as a tab inside this dashboard window (default),
 // in a separate window, or as a tab in the default browser (from the native
@@ -36,7 +43,7 @@ try {
 // grouped by category (sub-headers, alphabetical inside). Cycled by the
 // sort button next to Open-mode and remembered per browser.
 const SORT_MODES = ["original", "az", "cat", "recent"];
-let sortMode = "cat";
+let sortMode = "az";
 try {
   const savedSort = localStorage.getItem("launcher.sortMode");
   if (savedSort && SORT_MODES.includes(savedSort)) sortMode = savedSort;
@@ -974,7 +981,7 @@ const SETTINGS_SECTIONS = {
   featured:    { donor: "featured-overlay",   label: "Featured", sub: "Browse curated apps and starter templates.", load: () => loadFeatured() },
   import:      { donor: "import-overlay",     label: "Import app", sub: "Add an app from a file, folder or URL." },
   downloads:   { donor: "deck-overlay",       groups: ["downloads"], label: "Downloads", sub: "Choose where downloads go and when to ask.", load: () => refreshDownloadSettings() },
-  privacy:     { donor: "deck-overlay",       groups: ["privacy"], label: "Network & privacy", sub: "Choose what the dashboard exposes on your network.", load: () => api("/api/launcher-settings").then(cur => { updateLanMenuItem(cur); updateAppsVisibilityItem(cur); }).catch(() => {}) },
+  privacy:     { donor: "deck-overlay",       groups: ["privacy"], label: "Network & privacy", sub: "Choose what the dashboard exposes on your network.", load: () => api("/api/launcher-settings").then(cur => { updateLanMenuItem(cur); updateAppsVisibilityItem(cur); if ($("#setting-port")) $("#setting-port").value = cur.dashboardPort || 9090; }).catch(() => {}) },
   startup:     { donor: "deck-overlay",       groups: ["startup"], label: "Startup & storage", sub: "Set launch behavior, app startup timing and storage.", load: () => { refreshLoginItem(); refreshStartWait(); } },
   backup:      { donor: "deck-overlay",       groups: ["backup"], label: "Backup & recovery", sub: "Export, import and recover your deck.", load: () => refreshRemovedApps() },
   appearance:  { donor: "theme-overlay",      label: "Theme packs",  sub: "Choose a theme, accent color and ambient appearance.",
@@ -989,8 +996,8 @@ const SETTINGS_SECTIONS = {
                  load: () => loadPrereqs() },
   limits:      { donor: "limits-overlay",     label: "Import limits", sub: "Ceilings every import must fit — 0 = no limit.",
                  load: () => refreshLimits() },
-  about:       { donor: null,                 label: "About",         sub: "This AppDeck — build, mode and where everything lives.",
-                 load: null },
+  about:       { donor: null,                 label: "About",         sub: "This AppDeck — version, updates and where everything lives.",
+                 load: () => refreshAboutSection() },
 };
 let settingsSection = "general";
 
@@ -1064,11 +1071,91 @@ function settingsAboutHTML() {
     ["Platform", `${hostOS} · ${hostArch}`],
     ["Deck", `${n} app${n === 1 ? "" : "s"} installed`],
   ];
-  return `<div class="sgroup"><div class="sgroup-title">This deck</div><div class="scard pad">` +
+  return `<div class="about-hero">` +
+    `<img class="about-logo" src="/favicon.svg" alt="">` +
+    `<div class="about-name">AppDeck</div>` +
+    `<div class="about-version" id="about-version">Version ${escapeHtml(hostRelease || hostVersion)}</div>` +
+    `<div class="about-actions">` +
+    `<button class="btn-ghost" id="about-check">${svg("retry", 14)} Check for updates</button>` +
+    `<button class="btn-ghost" id="about-whatsnew">${svg("star", 14)} What's new</button>` +
+    `</div></div>` +
+    `<p class="about-desc">One dashboard for every local app — start, stop, open, import, expose to the OS.</p>` +
+    `<p class="about-oss"><a href="https://github.com/4ppd3ck/Appdeck" target="_blank" rel="noopener">AppDeck is open source — star it on GitHub</a></p>` +
+    `<p class="about-fine muted">Inter and JetBrains Mono are used under the SIL Open Font License.</p>` +
+    `<div class="sgroup"><div class="sgroup-title">This deck</div><div class="scard pad">` +
     `<div class="kv">${rows.map(([k, v]) => `<div class="k">${k}</div><div class="v">${v}</div>`).join("")}</div>` +
-    `<p class="muted" style="margin-top:14px">Everything else lives beside this page: the per-app logs and data directories, <code>apps.json</code>, the theme packs. Project and docs: <a href="https://github.com/4ppd3ck/Appdeck" target="_blank" rel="noopener">github.com/4ppd3ck/Appdeck</a>.</p>` +
+    `<p class="muted" style="margin-top:14px">Everything else lives beside this page: the per-app logs and data directories, <code>apps.json</code>, the theme packs.</p>` +
     `</div></div>`;
 }
+
+// refreshAboutSection keeps the About hero honest: the release tag the
+// running launcher reports (or its build stamp), plus an installed-update
+// hint while a self-update is waiting for its restart.
+async function refreshAboutSection() {
+  let line = hostRelease || hostVersion || "dev";
+  try {
+    const h = await api("/api/health");
+    if (h.started) hostStarted = h.started;
+    if (h.release) hostRelease = h.release;
+    updateBannerState.pending = h.pendingRelease || "";
+    updateBannerState.running = h.release || "";
+    renderUpdateBanner();
+    if (h.release) line = h.release;
+    else if (h.version) line = h.version;
+    if (h.pendingRelease) line += ` — ${h.pendingRelease} installed, restart to run it`;
+  } catch { /* keep the build stamp */ }
+  const el = document.getElementById("about-version");
+  if (el) el.textContent = `Version ${line}`;
+}
+
+// showWhatsNew reads the latest release's notes (from a check result when
+// one is at hand, a fresh /api/update/check otherwise) into a small dialog.
+async function showWhatsNew(info = null) {
+  const ov = $("#whatsnew-overlay");
+  const body = $("#whatsnew-body"), meta = $("#whatsnew-meta"), fb = $("#whatsnew-fallback");
+  const link = $("#whatsnew-link"), upd = $("#whatsnew-update");
+  ov.classList.add("show");
+  body.hidden = true; fb.hidden = true; link.hidden = true; upd.hidden = true;
+  meta.textContent = info && info.tag ? "" : "Loading the latest release notes…";
+  let data = info && info.tag ? info : null;
+  if (!data) {
+    try { data = await api("/api/update/check"); } catch (e) { data = { error: String(e) }; }
+  }
+  meta.textContent = "";
+  if (!data || data.error) {
+    fb.hidden = false;
+    fb.textContent = data && data.error ? `Could not load release notes: ${data.error}` : "Could not load release notes.";
+    return;
+  }
+  if (!data.found) { fb.hidden = false; fb.textContent = "No releases published yet."; return; }
+  $("#whatsnew-title").textContent = `What's new in ${data.tag}`;
+  meta.textContent = `AppDeck ${data.current || hostVersion} → ${data.tag}` +
+    (data.latest && data.latest !== data.tag ? ` (newest release: ${data.latest})` : "");
+  if (data.notes) { body.hidden = false; body.textContent = data.notes; }
+  else { fb.hidden = false; fb.textContent = "This release carries no notes in its publish data — the release page has the details."; }
+  if (data.releaseURL) { link.hidden = false; link.href = data.releaseURL; }
+  if (data.asset && !data.upToDate) {
+    upd.hidden = false;
+    upd.textContent = `Get ${data.tag}`;
+    upd.onclick = () => { ov.classList.remove("show"); $("#btn-update-launcher").click(); };
+  }
+}
+$("#whatsnew-close").addEventListener("click", () => $("#whatsnew-overlay").classList.remove("show"));
+$("#whatsnew-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) $("#whatsnew-close").click(); });
+// About's buttons are re-created on every render — delegate from the slot.
+document.getElementById("settings-slot").addEventListener("click", async (e) => {
+  if (e.target.closest("#about-check")) {
+    // The update dialog is the check surface: open it, then ask the GitHub
+    // channel for a fresh result (the local channel keeps its pane).
+    $("#btn-update-launcher").click();
+    try {
+      const s = await api("/api/launcher-settings");
+      if (s.updateChannel !== "local") $("#update-check").click();
+    } catch { /* the dialog still opened */ }
+  } else if (e.target.closest("#about-whatsnew")) {
+    showWhatsNew();
+  }
+});
 
 // Settings search: filters the section list; Enter opens the first match.
 $("#settings-search").addEventListener("input", (e) => {
@@ -1151,7 +1238,7 @@ function openInspector(a) {
   if (a.policy) kv("Lifecycle", escapeHtml(`${a.policy.mode}${a.policy.schedule ? ` (${a.policy.schedule})` : ""}${a.policy.stopAfterIdle ? ` · idle stop ${a.policy.stopAfterIdle} min` : ""}`));
   if (a.sandboxed) kv("Sandbox", "OS sandbox active");
   if (a.storage) kv("Storage", escapeHtml(a.storage));
-  if (a.servedBy === "launcher") kv("Hosting", "in-process — a static page the launcher serves");
+  if (a.servedBy === "launcher") kv("Hosting", "in-process static page");
   if (a.lastStarted) kv("Last started", new Date(a.lastStarted * 1000).toLocaleString());
   if (a.runCount) kv("Usage", `${a.runCount} run(s) · ${fmtDur(a.runSeconds)} total`);
   if (a.lastError && !a.running) kv("Last error", escapeHtml(a.lastError));
@@ -1218,14 +1305,37 @@ document.getElementById("accent-dots").addEventListener("click", (e) => {
 });
 renderAccentDots();
 
-// Double-click the glass header (mac-frame): the transparent titlebar's own
-// double-click-to-zoom is covered by the webview, so the page asks the
-// native layer to perform the standard zoom — fit the screen.
-document.querySelector("header").addEventListener("dblclick", (e) => {
-  if (!document.body.classList.contains("mac-frame")) return;
-  if (e.target.closest("button, input, a, select, label, details")) return;
-  try { window.webkit?.messageHandlers?.appdeckWindow?.postMessage({ action: "zoom" }); } catch {}
-});
+// Top-panel window controls (mac-frame): WKWebView covers the transparent
+// titlebar, swallowing both system window drag and double-click-to-zoom.
+// Wire both on every top-panel surface (header, #apptab-bar when an app
+// tab is open, and .sb-brand beside the traffic lights).
+(() => {
+  const send = (action) => {
+    try { window.webkit?.messageHandlers?.appdeckWindow?.postMessage({ action }); } catch {}
+  };
+  const isInteractive = (t) => !!t.closest("button, input, a, select, label, details, .apptab");
+  let winDrag = null;
+  for (const el of [document.querySelector("header"), $("#apptab-bar"), document.querySelector(".sb-brand")]) {
+    if (!el) continue;
+    el.addEventListener("dblclick", (e) => {
+      if (!document.body.classList.contains("mac-frame") || isInteractive(e.target)) return;
+      send("zoom");
+    });
+    el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || !document.body.classList.contains("mac-frame") || isInteractive(e.target)) return;
+      winDrag = { x: e.screenX, y: e.screenY };
+    });
+  }
+  window.addEventListener("mousemove", (e) => {
+    if (!winDrag) return;
+    if (!(e.buttons & 1)) { winDrag = null; return; }
+    if (Math.hypot(e.screenX - winDrag.x, e.screenY - winDrag.y) < 3) return;
+    winDrag = null;
+    try { window.getSelection()?.removeAllRanges(); } catch {}
+    send("drag");
+  });
+  window.addEventListener("mouseup", () => { winDrag = null; });
+})();
 
 async function refresh() {
   try {
@@ -1237,6 +1347,13 @@ async function refresh() {
     if (h.arch) hostArch = h.arch;
     if (h.mode) hostMode = h.mode;
     if (h.version) hostVersion = h.version;
+    if (h.started) hostStarted = h.started;
+    if (h.release) hostRelease = h.release;
+    // Server truth on every poll: a pending install appears the moment its
+    // commit returns and clears when the restart has handed over.
+    updateBannerState.pending = h.pendingRelease || "";
+    updateBannerState.running = h.release || "";
+    renderUpdateBanner();
     // macOS native window: transparent titlebar — the glass runs to the
     // window's very top and the traffic lights float over the sidebar.
     document.body.classList.toggle("mac-frame", h.os === "darwin" && h.window === "native");
@@ -2896,6 +3013,23 @@ function confirmPlatform(name, what) {
   return confirm(`${warn}\n\nIt will most likely fail to install or run.\n\nContinue with ${what || name} anyway?`);
 }
 
+// flavorWarning describes a cross-line pick — plain launcher (folder mode)
+// vs all-in-one single-file build: installing it switches this install to
+// the other release line, which changes where the deck lives. "" when the
+// lines agree.
+function flavorWarning(info) {
+  if (!info || !info.flavorMismatch) return "";
+  const line = (f) => f === "aio" ? "the all-in-one single-file build" : "the plain launcher (folder mode)";
+  return `Release ${info.tag} is ${line(info.flavor)}, but this install runs ${line(info.runningFlavor)} — installing it switches release lines.`;
+}
+// confirmFlavor is the click-time gate for a cross-line install, the same
+// shape confirmPlatform gives wrong-platform files.
+function confirmFlavor(info) {
+  const warn = flavorWarning(info);
+  if (!warn) return true;
+  return confirm(`${warn}\n\nContinue anyway?`);
+}
+
 let ghInfo = null; // last /api/update/check response
 const updateCheckDay = 24 * 60 * 60 * 1000;
 const updateCheckPreferenceKey = "launcher.updateCheckEnabled";
@@ -2914,6 +3048,8 @@ const applyUpdateBadge = (info) => {
   badge.hidden = !available;
   button.title = available ? `Update available: ${info.tag}` : "Update AppDeck launcher";
   button.setAttribute("aria-label", available ? `Update launcher; version ${info.tag} available` : "Update launcher");
+  if (info && !info.error) updateBannerState.check = info;
+  renderUpdateBanner();
 };
 const saveUpdateCheck = (info) => {
   if (!info || info.error) return;
@@ -2993,14 +3129,14 @@ const cancelStagedUpdate = async () => {
     return false;
   } finally { cancel.disabled = false; }
 };
-const commitStagedUpdate = async (button) => {
+const commitStagedUpdate = async (button, restart = false) => {
   if (!stagedUpdateToken) return;
   const token = stagedUpdateToken;
   const file = stagedUpdateFile;
   button.disabled = true;
   updateProgress("Installing the validated launcher. This final step cannot be canceled.");
   try {
-    const result = await api("/api/update?phase=commit", { token });
+    const result = await api("/api/update?phase=commit", { token, restart });
     if (!result.ok) {
       updateProgress(`Install failed: ${result.error || "unknown error"}. You can retry or cancel the staged package.`, "error", true);
       return;
@@ -3010,7 +3146,25 @@ const commitStagedUpdate = async (button) => {
       $("#update-filename").textContent = "";
     }
     resetStagedUpdate();
-    updateProgress("Update installed. Choose Restart Now or Later to finish.", "success");
+    updateBannerState.pending = result.pendingRelease || updateBannerState.pending;
+    renderUpdateBanner();
+    if (result.restarting) {
+      // The launcher is already handing over; ride the restart to a reload.
+      updateProgress("Update installed — restarting AppDeck…", "success");
+      if (await awaitNewLauncher(hostStarted)) {
+        toast("New launcher is up — reloading the dashboard", "ok");
+        location.reload();
+      } else {
+        updateProgress("The new launcher did not come up — check the launcher log, or restart from the prompt.", "error", true);
+        await offerUpdateRestart(result.note || "Launcher updated.");
+      }
+      return;
+    }
+    if (result.restartError) {
+      updateProgress(`Installed, but the automatic restart failed: ${result.restartError}`, "error");
+    } else {
+      updateProgress("Update installed. Choose Restart Now or Later to finish.", "success");
+    }
     await offerUpdateRestart(result.note || "Launcher updated.");
   } catch (e) {
     updateProgress(`Could not confirm the update result. Check the running version before retrying. (${e})`, "error", true);
@@ -3037,15 +3191,21 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     $("#update-pending").hidden = true;
     toast("Restarting AppDeck…", "ok");
     try { await api("/api/restart", {}); } catch { /* server already going away */ }
-    // The child launcher waits for the port, then boots; poll until it is
-    // up (or long enough that the user should reopen by hand).
-    let back = false;
-    for (let i = 0; i < 60 && !back; i++) {
-      await new Promise((res) => setTimeout(res, 1000));
-      try { await api("/api/apps"); back = true; } catch { /* still down */ }
-    }
-    if (back) { toast("New launcher is up — reloading the dashboard", "ok"); location.reload(); }
+    if (await awaitNewLauncher(hostStarted)) { toast("New launcher is up — reloading the dashboard", "ok"); location.reload(); }
     else toast("Still waiting for the new launcher — reopen the dashboard in a moment", "err");
+  };
+  // awaitNewLauncher polls until a launcher whose boot time differs from
+  // oldStarted answers /api/health — the old one keeps serving for a moment
+  // after a restart request, so identity, not reachability, is the signal.
+  const awaitNewLauncher = async (oldStarted) => {
+    for (let i = 0; i < 90; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      try {
+        const h = await api("/api/health");
+        if (h && h.ok && (!oldStarted || Number(h.started) !== Number(oldStarted))) return true;
+      } catch { /* still down */ }
+    }
+    return false;
   };
   const offerUpdateRestart = async (note) => {
     // A styled dialog instead of confirm(): the native window's WKWebView
@@ -3075,19 +3235,104 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
   $("#restart-close").addEventListener("click", restartLater);
   $("#restart-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) restartLater(); });
   const checkPendingRestart = async () => {
+    let h = null;
+    try { h = await api("/api/health"); } catch { return; /* launcher down — nothing to show */ }
+    if (!h) return;
+    if (h.started) hostStarted = h.started;
+    if (h.release) hostRelease = h.release;
+    updateBannerState.pending = h.pendingRelease || "";
+    updateBannerState.running = h.release || "";
+    renderUpdateBanner();
+    if (h.pendingRelease) { $("#update-pending").hidden = false; return; }
+    // Older flow: a "Later" on the restart prompt is remembered per browser
+    // and cleared once a different launcher process is serving.
     let pending = null;
     try { pending = localStorage.getItem(pendingKey); } catch {}
     if (!pending) return;
-    try {
-      const h = await api("/api/health");
-      const current = String(h.started || h.version || "unknown");
-      if (current === pending) { $("#update-pending").hidden = false; return; }
-      try { localStorage.removeItem(pendingKey); } catch {} // a different launcher process is running — stale reminder
-    } catch { /* launcher down — nothing to show */ }
+    const current = String(h.started || h.version || "unknown");
+    if (current === pending) $("#update-pending").hidden = false;
+    else { try { localStorage.removeItem(pendingKey); } catch {} }
   };
   checkPendingRestart();
   $("#update-pending-go").addEventListener("click", restartFlow);
   $("#update-pending-later").addEventListener("click", () => { $("#update-pending").hidden = true; });
+
+  // ---- update banner: the Prism-style strip on the deck --------------------
+  // Two states, server truth wins: a release this very process installed that
+  // is waiting for its restart ("Restart & update" = the restart), and a
+  // ready release from the update checks ("Restart & update" = download,
+  // install and restart in one click). ✕ dismisses until the state changes.
+  const bannerDismissKey = "launcher.updateBannerDismissed";
+  const bannerGo = $("#update-banner-go");
+  const oneClickUpdate = async (info) => {
+    if (stagedUpdateToken) { await commitStagedUpdate(bannerGo, true); return; }
+    if (!info || !info.asset) return;
+    if (!confirmPlatform(info.asset.name, `release ${info.tag}`)) return;
+    if (!confirmFlavor(info)) return;
+    bannerGo.disabled = true;
+    const label = bannerGo.textContent;
+    bannerGo.textContent = "Downloading…";
+    updateProgress(`Downloading ${info.tag} and validating it…`);
+    let result;
+    try {
+      result = await api("/api/update?phase=prepare", { source: "github", tag: info.tag, stall: 10 });
+    } catch (e) { result = { ok: false, error: String(e) }; }
+    bannerGo.disabled = false;
+    bannerGo.textContent = label;
+    if (!result.ok || !result.token) {
+      updateProgress(`Could not prepare update: ${result.error || "unknown error"}`, "error", true);
+      toast(`Update preparation failed: ${result.error || "unknown error"}`, "err");
+      return;
+    }
+    stagedUpdateToken = result.token;
+    stagedUpdateSource = result.source || "";
+    await commitStagedUpdate(bannerGo, true);
+  };
+  renderUpdateBanner = () => {
+    const banner = $("#update-banner");
+    if (!banner) return;
+    let dismissed = "";
+    try { dismissed = sessionStorage.getItem(bannerDismissKey) || ""; } catch {}
+    const st = updateBannerState;
+    if (st.pending) {
+      if (dismissed === "installed:" + st.pending) { banner.hidden = true; return; }
+      $("#update-banner-title").textContent = `AppDeck ${st.pending} is installed.`;
+      $("#update-banner-sub").textContent = ` You are running ${st.running || hostVersion}. Restart to finish the update.`;
+      const bar = $("#update-pending-text");
+      if (bar) bar.textContent = `Update installed — restart AppDeck to run ${st.pending}`;
+      $("#update-banner-whatsnew").hidden = true;
+      bannerGo.textContent = "Restart & update";
+      bannerGo.disabled = false;
+      bannerGo.onclick = () => restartFlow();
+      banner.hidden = false;
+      return;
+    }
+    const info = st.check;
+    if (info && info.found && info.asset && !info.upToDate && !info.error) {
+      if (dismissed === "ready:" + info.tag) { banner.hidden = true; return; }
+      $("#update-banner-title").textContent = `AppDeck ${info.tag} is ready.`;
+      const fm = flavorWarning(info);
+      $("#update-banner-sub").textContent = ` You have ${info.current || hostVersion}.` + (fm ? ` ${fm}` : "");
+      $("#update-banner-whatsnew").hidden = !(info.notes || info.releaseURL);
+      bannerGo.textContent = "Restart & update";
+      bannerGo.disabled = false;
+      bannerGo.onclick = () => oneClickUpdate(info);
+      banner.hidden = false;
+      return;
+    }
+    banner.hidden = true;
+  };
+  $("#update-banner-close").addEventListener("click", () => {
+    const st = updateBannerState;
+    const key = st.pending ? "installed:" + st.pending
+      : st.check && st.check.tag && !st.check.upToDate ? "ready:" + st.check.tag : "";
+    if (key) { try { sessionStorage.setItem(bannerDismissKey, key); } catch {} }
+    $("#update-banner").hidden = true;
+  });
+  $("#update-banner-whatsnew").addEventListener("click", (e) => {
+    e.preventDefault();
+    if (updateBannerState.check) showWhatsNew(updateBannerState.check);
+  });
   const setNote = (t) => { const n = $("#update-note"); n.style.display = t ? "" : "none"; n.textContent = t || ""; };
   const setChannel = async (ch, save) => {
     $("#update-github-pane").style.display = ch === "github" ? "" : "none";
@@ -3141,8 +3386,10 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     if (!ghInfo.found) { info.textContent = "No releases published yet."; return; }
     const a = ghInfo.asset;
     const pm = a ? platformMismatch(a.name) : "";
+    const fm = flavorWarning(ghInfo);
     const latest = ghInfo.latest || ghInfo.tag;
-    info.innerHTML = `AppDeck ${escapeHtml(ghInfo.current || "?")} → <b>${escapeHtml(ghInfo.tag)}</b>` +
+    const runLabel = ghInfo.runningFlavor === "aio" ? " (all-in-one)" : ghInfo.runningFlavor === "plain" ? " (plain)" : "";
+    info.innerHTML = `AppDeck ${escapeHtml(ghInfo.current || "?")}${runLabel} → <b>${escapeHtml(ghInfo.tag)}</b>` +
       `<br>${escapeHtml(ghInfo.platform || "?")}/${escapeHtml(ghInfo.architecture || "?")}` +
       (a ? ` · ${escapeHtml(a.name)} · ${(a.size / 1048576).toFixed(1)} MB` : "") +
       (ghInfo.isLatest === false ? `<br><span class="update-warning">Older release selected; latest is ${escapeHtml(latest)}. Installing may downgrade AppDeck.</span>` : "") +
@@ -3150,6 +3397,7 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
         ? `<details class="update-notes"><summary>What's changed in ${escapeHtml(ghInfo.tag)}</summary><pre>${escapeHtml(ghInfo.notes)}</pre></details>`
         : "") +
       (ghInfo.releaseURL ? `<br><a href="${escapeHtml(ghInfo.releaseURL)}" target="_blank" rel="noopener">Release notes on GitHub</a>` : "") +
+      (fm ? `<br><span class="update-warning">${svg("warning", 12)} ${escapeHtml(fm)}</span>` : "") +
       (pm ? `<br><span class="update-error">${svg("warning", 12)} ${escapeHtml(pm)}</span>` : "");
     inst.disabled = !a || !!ghInfo.upToDate;
     if (ghInfo.upToDate) info.innerHTML += "<br>This release is already installed.";
@@ -3219,6 +3467,7 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     if (stagedUpdateToken) { await commitStagedUpdate(button); return; }
     if (!ghInfo || !ghInfo.asset) return;
     if (!confirmPlatform(ghInfo.asset.name, `release ${ghInfo.tag}`)) return;
+    if (!confirmFlavor(ghInfo)) return;
     await prepareUpdate(
       () => api("/api/update?phase=prepare", { source: "github", tag: $("#update-tag").value.trim(), stall: parseInt($("#update-stall").value, 10) || 0 }),
       button,
@@ -3792,6 +4041,22 @@ function applySortBtn() {
   $("#sortmode-ic").innerHTML = svg({ original: "list", az: "sortAsc", cat: "tag", recent: "history" }[sortMode], 15);
   $("#setting-sortmode").value = sortMode;
 }
+$("#setting-port-save")?.addEventListener("click", async () => {
+  const raw = ($("#setting-port")?.value || "").trim();
+  const port = raw === "" ? 0 : Number(raw);
+  if (raw !== "" && (!Number.isInteger(port) || port < 1024 || port > 65535)) {
+    toast("Port must be 1024–65535", "err");
+    return;
+  }
+  try {
+    const res = await api("/api/launcher-settings", { dashboardPort: port });
+    if (res.error) throw new Error(res.error);
+    toast("Dashboard port saved — restart AppDeck to apply", "ok");
+  } catch (e) {
+    toast("Failed to save port: " + e.message, "err");
+  }
+});
+
 $("#setting-sortmode").addEventListener("change", (e) => {
   sortMode = e.target.value;
   try { localStorage.setItem("launcher.sortMode", sortMode); } catch {}
@@ -4247,7 +4512,8 @@ function orderedOpenTabs() {
   return saved.concat(openTabs.filter(t => !saved.includes(t)));
 }
 
-// Drag app tabs sideways to reorder them; Dashboard stays pinned first.
+// Drag app tabs sideways to reorder them, or drag vertically out of the bar
+// to tear off into a standalone window; Dashboard stays pinned first.
 // Pointer events (like the pill drag above) rather than HTML5 drag-and-drop,
 // so it behaves the same in the native window; mouse only — touch keeps
 // tap-to-switch and the bar's horizontal scroll.
@@ -4266,7 +4532,7 @@ function orderedOpenTabs() {
     // from the ✕'s own handler, so the tab would switch instead of close
     if (!btn || e.target.closest("[data-tabclose]")) return;
     if (e.button !== 0 || e.pointerType !== "mouse" || btn.dataset.tab === "dashboard") return;
-    drag = { id: btn.dataset.tab, btn, sx: e.clientX, sy: e.clientY, moved: false };
+    drag = { id: btn.dataset.tab, btn, sx: e.clientX, sy: e.clientY, moved: false, detach: false };
     try { btn.setPointerCapture(e.pointerId); } catch { /* synthetic pointer — fine without capture */ }
   });
 
@@ -4275,6 +4541,12 @@ function orderedOpenTabs() {
     if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
     drag.moved = true;
     drag.btn.classList.add("dragging");
+    const barRect = $("#apptab-bar").getBoundingClientRect();
+    const out = e.clientY > barRect.bottom + 24 || e.clientY < barRect.top - 24 ||
+                e.clientX < -10 || e.clientX > innerWidth + 10;
+    drag.detach = out;
+    drag.btn.classList.toggle("detaching", out);
+    if (out) return;
     // swap with whichever neighbour the pointer has crossed
     for (const b of tabButtons()) {
       if (b === drag.btn) continue;
@@ -4289,18 +4561,28 @@ function orderedOpenTabs() {
     }
   });
 
-  const finish = () => {
+  const finish = (e) => {
     if (!drag) return;
-    const moved = drag.moved;
-    drag.btn.classList.remove("dragging");
+    const { id, moved, detach, btn } = drag;
+    btn.classList.remove("dragging", "detaching");
     drag = null;
     if (!moved) return;
+    if (detach && e.type === "pointerup") {
+      const app = apps.find(a => a.id === id) || openTabs.find(t => t.id === id);
+      closeAppTab(id);
+      if (app && app.url) {
+        openWins[app.id] = window.open(app.url, "_blank", "width=1280,height=880,left=1,top=1");
+      }
+      apptabDragged = true;
+      setTimeout(() => { apptabDragged = false; }, 0);
+      return;
+    }
     // persist and sync the model so future renders keep the dragged order
     const order = tabButtons().map(b => b.dataset.tab);
     try { localStorage.setItem("launcher.apptabOrder", JSON.stringify(order)); } catch {}
     const byId = new Map(openTabs.map(t => [t.id, t]));
     openTabs.length = 0;
-    order.forEach(id => { const t = byId.get(id); if (t) openTabs.push(t); });
+    order.forEach(tid => { const t = byId.get(tid); if (t) openTabs.push(t); });
     renderApptabs();
     apptabDragged = true;
     // the re-render detaches the dragged chip, so the gesture's trailing
@@ -4311,6 +4593,28 @@ function orderedOpenTabs() {
   list.addEventListener("pointerup", finish);
   list.addEventListener("pointercancel", finish);
 })();
+
+// Native popup dock-in bridge: dragging a popped-out app window onto the
+// main window's top bar highlights the drop target and docks it back as a tab.
+window.__appdeckDockHighlight = (on) => {
+  $("#apptab-bar")?.classList.toggle("dock-target", !!on);
+  document.querySelector("header")?.classList.toggle("dock-target", !!on);
+};
+window.__appdeckDockURL = (rawUrl) => {
+  if (!rawUrl) return;
+  let origin = "";
+  try { origin = new URL(rawUrl).origin; } catch {}
+  const app = apps.find(a => {
+    if (!a.url) return false;
+    if (origin) {
+      try { if (new URL(a.url).origin === origin) return true; } catch {}
+    }
+    return rawUrl.startsWith(a.url);
+  });
+  if (!app) return;
+  delete openWins[app.id];
+  openInWindowTab(app);
+};
 
 // Drag the pill anywhere and it stays there (saved per browser). A plain
 // click still returns to the open tabs; double-click resets the position.

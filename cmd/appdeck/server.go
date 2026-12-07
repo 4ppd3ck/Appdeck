@@ -498,6 +498,13 @@ func NewServer(cfg Config) (*Server, error) {
 // a const — -X only rewrites variables.
 var launcherVersion = "dev"
 
+// launcherRelease is the release tag a build was cut for ("v1.2.3"), stamped
+// by release.sh via -X main.launcherRelease=<tag> when RELEASE_TAG is set;
+// "" for dev builds and untagged release runs. The update check needs it to
+// recognize a release build as up to date — launcherVersion is only the
+// build date, which never equals a tag.
+var launcherRelease = ""
+
 // appByID returns the app with the given id (nil when unknown).
 func (s *Server) appByID(id string) *App {
 	s.mu.Lock()
@@ -861,17 +868,19 @@ type allResp struct {
 }
 
 type healthResp struct {
-	OK      bool    `json:"ok"`
-	Version string  `json:"version,omitempty"` // launcher build stamp
-	Started int64   `json:"started,omitempty"` // this process's boot time (unix) — identifies the run, since Version is constant across a dev restart
-	TLSPort int     `json:"tlsPort,omitempty"` // HTTPS listener port (0/omitted = TLS off)
-	Lan     *string `json:"lan"`
-	LanURL  *string `json:"lanUrl"`
-	Mode    string  `json:"mode,omitempty"`    // "single-file" in embed builds
-	DataDir string  `json:"dataDir,omitempty"` // where extracted apps live (embed builds)
-	Window  string  `json:"window,omitempty"`  // "native" | "app" | "browser" | "none"
-	OS      string  `json:"os,omitempty"`      // runtime.GOOS, e.g. "windows"
-	Arch    string  `json:"arch,omitempty"`    // runtime.GOARCH, e.g. "arm64" — platform checks in the dashboard
+	OK             bool    `json:"ok"`
+	Version        string  `json:"version,omitempty"`        // launcher build stamp
+	Started        int64   `json:"started,omitempty"`        // this process's boot time (unix) — identifies the run, since Version is constant across a dev restart
+	Release        string  `json:"release,omitempty"`        // release tag this process runs (build stamp or a recorded self-update); "" for dev builds
+	PendingRelease string  `json:"pendingRelease,omitempty"` // a self-update this process installed; on disk, running only after a restart
+	TLSPort        int     `json:"tlsPort,omitempty"`        // HTTPS listener port (0/omitted = TLS off)
+	Lan            *string `json:"lan"`
+	LanURL         *string `json:"lanUrl"`
+	Mode           string  `json:"mode,omitempty"`    // "single-file" in embed builds
+	DataDir        string  `json:"dataDir,omitempty"` // where extracted apps live (embed builds)
+	Window         string  `json:"window,omitempty"`  // "native" | "app" | "browser" | "none"
+	OS             string  `json:"os,omitempty"`      // runtime.GOOS, e.g. "windows"
+	Arch           string  `json:"arch,omitempty"`    // runtime.GOARCH, e.g. "arm64" — platform checks in the dashboard
 	// Warnings are non-fatal registry problems (invalid third-party
 	// manifests, exhausted port range) the dashboard surfaces once.
 	Warnings []string `json:"warnings,omitempty"`

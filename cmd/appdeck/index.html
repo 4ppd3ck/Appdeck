@@ -110,6 +110,14 @@
     <button data-view="list" title="List view" aria-label="List view"><span data-ic="list"></span></button>
   </div>
 </div>
+<!-- Update banner: a release is ready to install, or one is installed and
+     waiting for its restart — the one-click "Restart & update" strip. -->
+<div id="update-banner" hidden>
+  <span class="ub-icon" data-ic="upload" aria-hidden="true"></span>
+  <span class="ub-copy"><b id="update-banner-title"></b><span id="update-banner-sub"></span><a href="#" id="update-banner-whatsnew" hidden>What's new</a></span>
+  <button class="btn-primary" id="update-banner-go"></button>
+  <button class="btn-ghost ub-x" id="update-banner-close" aria-label="Dismiss this update notice" title="Dismiss — returns when the update changes"><span data-ic="close" data-ics="14"></span></button>
+</div>
 <div id="tour-strip" hidden></div>
 <div id="hero-strip" hidden></div>
 <div id="page-area" hidden></div>
@@ -242,21 +250,21 @@
         <div class="scard">
           <div class="srow setting-row-select">
             <span class="mi-ic" id="sortmode-ic"></span>
-            <span class="srow-copy"><span class="srow-t">Sort apps</span><span class="srow-hint">Choose how apps are ordered inside each section</span></span>
+            <span class="srow-copy"><span class="srow-t">Sort apps</span></span>
             <select id="setting-sortmode" class="modal-input setting-select" aria-label="Sort apps">
               <option value="original">Original order</option><option value="az">A–Z</option><option value="cat">Category</option><option value="recent">Recently used</option>
             </select>
           </div>
           <div class="srow setting-row-select">
             <span class="mi-ic" id="viewmode-ic"></span>
-            <span class="srow-copy"><span class="srow-t">Card layout</span><span class="srow-hint">Choose grid or list cards</span></span>
+            <span class="srow-copy"><span class="srow-t">Card layout</span></span>
             <select id="setting-viewmode" class="modal-input setting-select" aria-label="Card layout">
               <option value="grid">Grid</option><option value="list">List</option>
             </select>
           </div>
           <div class="srow setting-row-select">
             <span class="mi-ic" id="openmode-ic"></span>
-            <span class="srow-copy"><span class="srow-t">Where apps open</span><span class="srow-hint">Choose where app links open</span></span>
+            <span class="srow-copy"><span class="srow-t">Where apps open</span></span>
             <select id="setting-openmode" class="modal-input setting-select" aria-label="Where apps open">
               <option value="intab">In-window tab</option><option value="window">Window</option><option value="browser">Browser tab</option>
             </select>
@@ -264,7 +272,7 @@
           <details class="menu-details srow-details" id="cardact-details">
             <summary class="srow" id="btn-cardact" title="Choose which buttons appear on every app card">
               <span class="mi-ic" data-ic="options"></span>
-              <span class="srow-copy"><span class="srow-t">Card buttons</span><span class="srow-hint">Choose which buttons appear on every app card</span></span>
+              <span class="srow-copy"><span class="srow-t">Card buttons</span></span>
               <span class="srow-val mi-label"></span>
               <span class="chev" data-ic="chevronDown" data-ics="14"></span>
             </summary>
@@ -277,7 +285,6 @@
               <label class="menu-check"><input type="checkbox" class="switch" data-cardact="update">Update from origin</label>
               <label class="menu-check"><input type="checkbox" class="switch" data-cardact="terminal">Terminal (CLI apps)</label>
               <label class="menu-check"><input type="checkbox" class="switch" data-cardact="uninstall">Uninstall</label>
-              <p class="muted small" style="margin:6px 8px 2px">Unchecked = hidden from every card. Applies instantly.</p>
             </div>
           </details>
         </div>
@@ -311,7 +318,7 @@
         <div class="scard">
           <button class="srow" id="menu-download-dir" title="Where the AppDeck window saves a download">
             <span class="mi-ic" data-ic="folder"></span>
-            <span class="srow-copy"><span class="srow-t">Downloads folder</span><span class="srow-hint">Where the AppDeck window saves a download — apps' own downloads keep their browser folder</span></span>
+            <span class="srow-copy"><span class="srow-t">Downloads folder</span><span class="srow-hint">Used by the AppDeck window; browser tabs use their own folder</span></span>
             <span class="srow-val" id="download-dir-val">~/Downloads</span>
             <span class="chev" data-ic="chevronDown" data-ics="14"></span>
           </button>
@@ -344,9 +351,17 @@
             <span class="srow-copy"><span class="srow-t">Import limits…</span><span class="srow-hint">Size ceilings for imports — what a download/upload may weigh and how big an archive may expand on disk. 0 = no limit.</span></span>
             <span class="chev" data-ic="chevronDown" data-ics="14"></span>
           </button>
+          <div class="srow" title="Dashboard listening port (takes effect on next restart)">
+            <span class="mi-ic" data-ic="options"></span>
+            <span class="srow-copy"><span class="srow-t">Dashboard port</span><span class="srow-hint">Port AppDeck serves on (1024–65535, default 9090). Companion apps discover it automatically; restart AppDeck to apply.</span></span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="setting-port" class="modal-input" type="number" min="1024" max="65535" placeholder="9090" style="width:90px;text-align:center">
+              <button class="btn ghost" id="setting-port-save" type="button">Save</button>
+            </div>
+          </div>
           <button id="btn-firewall" class="srow" style="display:none" title="One-time admin prompt that stops the per-app Windows Firewall Allow/Cancel popups">
             <span class="mi-ic" data-ic="lockOpen"></span>
-            <span class="srow-copy"><span class="srow-t">Wi-Fi permission…</span><span class="srow-hint">One-time admin prompt that stops the per-app Windows Firewall Allow/Cancel popups</span></span>
+            <span class="srow-copy"><span class="srow-t">Wi-Fi permission…</span><span class="srow-hint">One-time admin prompt to allow apps through Windows Firewall</span></span>
             <span class="chev" data-ic="chevronDown" data-ics="14"></span>
           </button>
         </div>
@@ -413,7 +428,7 @@
   <div class="modal">
     <div class="modal-head"><span class="mh"><span data-ic="star"></span>Featured cards</span><button class="x page-close-btn" id="featured-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">A curated, one-click store. Every entry names what it needs — the ✓/✗ chips check this machine <b>before</b> you install, so a card never lands half-working. Catalog cards install through the ordinary import (with the live progress dock); template cards are created right on this deck.</p>
+      <p class="muted">One-click store with upfront tool checks (✓/✗). Catalog cards install via import; templates are created locally.</p>
       <p class="muted" id="featured-note" hidden></p>
       <h3 style="margin:10px 0 6px;font-size:14px"><span data-ic="programs"></span> Start from a template — works offline</h3>
       <div id="featured-templates" class="featured-grid"></div>
@@ -433,7 +448,7 @@
   <div class="modal small">
     <div class="modal-head"><span class="mh"><span data-ic="lock"></span>Permissions — <span id="perm-app-name"></span></span><button class="x" id="perm-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">“<span id="perm-app-name2"></span>” declares what it needs, straight from its manifest — the same kind of ask a phone makes before an app gets access. Nothing here is granted by default.</p>
+      <p class="muted">“<span id="perm-app-name2"></span>” requests the permissions below. Nothing is granted by default.</p>
       <div id="perm-list"></div>
       <p class="muted" id="perm-foot"></p>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
@@ -448,7 +463,7 @@
   <div class="modal small">
     <div class="modal-head"><span>⏱ Lifecycle — <span id="lifecycle-app-name"></span></span><button class="x" id="lifecycle-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">How this card runs. The app's manifest may declare a default; a choice made here is the operator's own and wins over it (saved with the launcher, not in the app folder).</p>
+      <p class="muted">Overrides the manifest's default (saved with the launcher, not the app folder).</p>
       <label>Mode
         <select id="lifecycle-mode" class="modal-input">
           <option value="">Follow the manifest (manual when unset)</option>
@@ -479,7 +494,7 @@
       <div class="sgroup">
         <div class="sgroup-title">Ceilings</div>
         <div class="scard pad">
-          <p class="muted">Every import must fit these. Downloads and uploads are held in memory whole, so the body cap also bounds RAM use; the expanded cap bounds what an archive may unpack to on disk (zip bombs included). <b>0 = no limit</b>.</p>
+          <p class="muted">Body cap bounds in-memory downloads/uploads; expanded cap bounds unpacked size on disk. <b>0 = no limit</b>.</p>
           <label>Import body — downloads &amp; uploads
             <span style="display:flex;gap:8px;align-items:center">
               <input id="limits-body" class="modal-input" inputmode="decimal" style="flex:1" placeholder="512" aria-label="Import body limit">
@@ -518,7 +533,7 @@
       <div class="sgroup">
         <div class="sgroup-title">Theme pack</div>
         <div class="scard pad">
-          <p class="muted">A theme pack is a <code>theme.css</code> stylesheet, optionally with an <code>icons/</code> folder whose files are named by app id (<code>icons/pdfcraft.png</code>, <code>icons/whawk.svg</code>) — applying the pack overwrites those apps' icons.</p>
+          <p class="muted"><code>theme.css</code> plus an optional <code>icons/</code> folder (<code>icons/&lt;id&gt;.png/.svg</code>) that overrides matching app icons.</p>
           <label>Theme
             <select id="theme-pick" class="modal-input" style="width:100%" aria-label="Dashboard theme"></select>
           </label>
@@ -541,7 +556,6 @@
               <button class="acc-dot" data-apreset="amber" style="--dot:#f5bd55" title="Amber"></button>
               <button class="acc-dot" data-apreset="rose" style="--dot:#ff8aa5" title="Rose"></button>
               <button class="acc-dot" data-apreset="graphite" style="--dot:#d6d9e2" title="Graphite"></button>
-              <span class="muted" style="font-size:11px">or a custom color ↓</span>
             </span>
           </label>
           <label>Custom accent color
@@ -550,7 +564,7 @@
               <button class="btn ghost" id="accent-reset">Reset</button>
             </span>
           </label>
-          <p class="muted">Stored in this browser, sits on top of every pack (inline on &lt;html&gt;, so it wins over both the base sheet and the applied pack). Preview is live; <b>Reset</b> hands the color back to the theme.</p>
+          <p class="muted">Saved in this browser; overrides the active pack.</p>
         </div>
       </div>
       <div class="sgroup">
@@ -576,7 +590,7 @@
   <div class="modal small">
     <div class="modal-head"><span class="mh"><span data-ic="images"></span>Backgrounds</span><button class="x page-close-btn" id="background-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">A backdrop behind the deck — a folder with <code>background.css</code> (plus any image files it references), living in <code>backgrounds/</code> beside <code>themes/</code>. The dark/light toggle still switches the palette; the brightness slider edits whichever mode it is in. Everything previews live — <b>Apply</b> saves, <b>Cancel</b> reverts.</p>
+      <p class="muted">Folder with <code>background.css</code> in <code>backgrounds/</code>. Previews live — <b>Apply</b> saves, <b>Cancel</b> reverts.</p>
       <label>Background
         <select id="background-pick" class="modal-input" style="width:100%" aria-label="Dashboard background"></select>
       </label>
@@ -596,7 +610,7 @@
       <label>Backdrop opacity — <b id="bg-op-val">100%</b>
         <input type="range" id="bg-op" class="bg-range" min="20" max="100" step="5" value="100">
       </label>
-      <label id="bg-tr-row">Window transparency — <b id="bg-tr-val">0%</b> <span class="muted" id="bg-tr-hint">(see the desktop through the dashboard window)</span>
+      <label id="bg-tr-row">Window transparency — <b id="bg-tr-val">0%</b> <span class="muted" id="bg-tr-hint"></span>
         <input type="range" id="bg-tr" class="bg-range" min="0" max="60" step="5" value="0">
       </label>
       <div class="preview-bar">
@@ -624,7 +638,7 @@
   <div class="modal small">
     <div class="modal-head"><span class="mh"><span data-ic="puzzle"></span>Icon packs</span><button class="x page-close-btn" id="iconpack-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">Artwork for the deck's app cards. Click a pack to <b>preview it live on the deck</b>, then Apply to copy it onto the apps. <b>Original</b> always brings the pre-pack icons back — a one-time backup is taken before the first overwrite.</p>
+      <p class="muted">Click a pack to preview live, then <b>Apply</b>. <b>Original</b> restores the backed-up icons.</p>
       <div id="iconpack-list">loading…</div>
       <div class="preview-bar">
         <button class="btn-primary" id="iconpack-apply" disabled title="Copy the previewed pack's icons onto the apps"><span data-ic="check"></span> Apply <span id="iconpack-apply-name"></span></button>
@@ -665,10 +679,13 @@
       </div>
       <div id="security-selftest-cases" style="max-height:220px;overflow:auto;flex-shrink:0"></div>
       <hr>
-      <label>VirusTotal API key (free tier — hash lookups only, files never leave this machine)
-        <input id="security-vtkey" class="modal-input" type="password" placeholder="paste the key — empty disables lookups">
-      </label>
-      <button class="btn ghost" id="security-vtkey-save">Save key</button>
+      <div class="sec-vt-block" style="display:flex;flex-direction:column;gap:8px;margin:4px 0">
+        <label for="security-vtkey" style="font-size:13px">VirusTotal API key <span class="muted">(free tier — hash lookups only, files never leave this machine)</span></label>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="security-vtkey" class="modal-input" type="password" style="flex:1;text-align:left" placeholder="paste the key — empty disables lookups">
+          <button class="btn ghost" id="security-vtkey-save" style="flex:0 0 auto;width:auto">Save key</button>
+        </div>
+      </div>
       <hr>
       <div class="preview-bar" style="margin-bottom:6px">
         <button class="btn-primary" id="security-scanall-go">Scan all apps</button>
@@ -684,10 +701,28 @@
     <div class="modal-head"><span class="mh"><span data-ic="upload"></span>Launcher updated</span><button class="x" id="restart-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
       <p class="muted" id="restart-note">Launcher updated.</p>
-      <p class="muted">Restart AppDeck now to run the new version — running apps are stopped with it (auto-start apps come back). Later keeps the reminder bar until you restart.</p>
+      <p class="muted">Restart AppDeck to run the new version (running apps will stop; autostart apps return).</p>
       <div class="preview-bar">
         <button class="btn-primary" id="restart-now">⟳ Restart Now</button>
         <button class="btn-ghost" id="restart-later">Later</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- What's new: the latest release's notes, opened from About and from the
+     update banner. -->
+<div class="overlay" id="whatsnew-overlay">
+  <div class="modal small">
+    <div class="modal-head"><span class="mh"><span data-ic="star"></span><span id="whatsnew-title">What's new</span></span><button class="x" id="whatsnew-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
+    <div class="modal-body">
+      <p class="muted" id="whatsnew-meta"></p>
+      <pre id="whatsnew-body" class="whatsnew-body" hidden></pre>
+      <p class="muted" id="whatsnew-fallback" hidden></p>
+      <div class="preview-bar">
+        <a id="whatsnew-link" target="_blank" rel="noopener" hidden>Release notes on GitHub</a>
+        <span class="grow"></span>
+        <button class="btn primary" id="whatsnew-update" hidden></button>
       </div>
     </div>
   </div>
@@ -710,7 +745,7 @@
         <button class="btn ghost" id="update-ch-local"><span data-ic="folder"></span> From this computer</button>
       </div>
       <div id="update-github-pane">
-        <p class="muted">Checks <code>4ppd3ck/Appdeck</code> releases and installs the build for this platform. Pick an older tag to downgrade. Uses your machine's GitHub login (gh CLI or GITHUB_TOKEN) when one exists, so rate limits rarely bite.</p>
+        <p class="muted">Checks <code>4ppd3ck/Appdeck</code> releases for this platform (uses <code>gh</code> or <code>GITHUB_TOKEN</code> if set). Pick any tag to install or downgrade.</p>
         <button class="btn ghost" id="update-check"><span data-ic="search"></span> Check for updates</button>
         <div id="update-gh-box" style="display:none">
           <div class="muted" id="update-gh-info" style="margin:8px 0"></div>
@@ -729,14 +764,14 @@
         </div>
       </div>
       <div id="update-local-pane" style="display:none">
-        <p class="muted">Dev channel: install from a launcher zip — drop it below or choose a file. The old binary is replaced in place; restart AppDeck to run the new version.</p>
+        <p class="muted">Install from a local launcher zip; restart AppDeck afterwards.</p>
         <div id="update-drop" class="dropzone">…or drop the launcher zip here —
           <button class="btn ghost" id="update-choose">choose a file…</button>
           <div id="update-filename" class="muted"></div>
         </div>
         <button class="btn primary" id="update-go" disabled>Update launcher (upload)</button>
       </div>
-      <p class="muted update-safety-note">The selected package is checked for a usable launcher and matching platform, then staged before the current executable is replaced. Validation or staging failures leave the current executable in place. Nothing installs or restarts without your action.</p>
+      <p class="muted update-safety-note">Packages are validated and staged before replacing the running binary.</p>
       <div id="update-progress" class="update-progress" role="status" aria-live="polite" hidden>
         <div class="update-progress-track" aria-hidden="true"><span></span></div>
         <span id="update-progress-text"></span>
