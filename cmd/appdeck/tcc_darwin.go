@@ -30,6 +30,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -394,28 +395,84 @@ func copyExecutable(src, dst string) error {
 	return nil
 }
 
-// tccBundleIcon converts a PNG app-folder icon to the ICNS format Launch
-// Services expects. Missing, SVG, or unsupported artwork uses AppDeck's icon.
+// tccBundleIcon builds the ICNS bundle icon for Launch Services / TCC:
+//   - .icns files from the app folder are used as-is
+//   - raster files (PNG, JPEG, WebP, TIFF, GIF, BMP, ICO) are converted via sips
+//   - emoji icons from app.json (e.g. "🔭") are rendered via AppKit + sips
+//   - missing or unsupported artwork falls back to AppDeck's own icon
 func tccBundleIcon(a *App) (string, []byte) {
-	data, ctype, ok := appIcon(a)
-	if ok && ctype == "image/png" {
-		tmp, err := os.MkdirTemp("", "appdeck-icon-")
-		if err == nil {
-			defer os.RemoveAll(tmp)
-			source := filepath.Join(tmp, "icon.png")
-			target := filepath.Join(tmp, "icon.icns")
-			if err := os.WriteFile(source, data, 0o600); err == nil {
-				if out, err := exec.Command("/usr/bin/sips", "-s", "format", "icns", source, "--out", target).CombinedOutput(); err == nil {
-					if icon, err := os.ReadFile(target); err == nil {
-						return "AppIcon", icon
-					}
-				} else {
-					_ = out
-				}
+	if data, ctype, ok := appIcon(a); ok {
+		if ctype == "image/icns" || ctype == "image/x-icns" || bytes.HasPrefix(data, []byte("icns")) {
+			return "AppIcon", data
+		}
+		if ctype != "image/svg+xml" {
+			if icns, ok := rasterToICNS(data); ok {
+				return "AppIcon", icns
+			}
+		}
+	}
+	if emoji := strings.TrimSpace(a.Icon); emoji != "" {
+		if pngData, ok := renderEmojiPNG(emoji); ok {
+			if icns, ok := rasterToICNS(pngData); ok {
+				return "AppIcon", icns
 			}
 		}
 	}
 	return "AppDeck", defaultTccIcon
+}
+
+func rasterToICNS(data []byte) ([]byte, bool) {
+	tmp, err := os.MkdirTemp("", "appdeck-icon-")
+	if err != nil {
+		return nil, false
+	}
+	defer os.RemoveAll(tmp)
+	source := filepath.Join(tmp, "icon.img")
+	target := filepath.Join(tmp, "icon.icns")
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		return nil, false
+	}
+	if _, err := exec.Command("/usr/bin/sips", "-s", "format", "icns", source, "--out", target).CombinedOutput(); err != nil {
+		return nil, false
+	}
+	icon, err := os.ReadFile(target)
+	return icon, err == nil && len(icon) > 0
+}
+
+func renderEmojiPNG(emoji string) ([]byte, bool) {
+	tmp, err := os.MkdirTemp("", "appdeck-emoji-")
+	if err != nil {
+		return nil, false
+	}
+	defer os.RemoveAll(tmp)
+	out := filepath.Join(tmp, "emoji.png")
+	const jxa = `
+ObjC.import("AppKit");
+const env = $.NSProcessInfo.processInfo.environment;
+const emoji = ObjC.unwrap(env.objectForKey("APPDECK_EMOJI"));
+const outPath = ObjC.unwrap(env.objectForKey("APPDECK_ICON_OUT"));
+const size = 512;
+const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+  null, size, size, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0
+);
+const ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+$.NSGraphicsContext.setCurrentContext(ctx);
+const font = $.NSFont.systemFontOfSize(380);
+const attr = $.NSDictionary.dictionaryWithObjectForKey(font, $.NSFontAttributeName);
+const str = $.NSString.stringWithString(emoji);
+const sz = str.sizeWithAttributes(attr);
+str.drawAtPointWithAttributes($.NSMakePoint((size - sz.width) / 2, (size - sz.height) / 2), attr);
+ctx.flushGraphics;
+const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
+png.writeToFileAtomically(outPath, true);
+`
+	cmd := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-e", jxa)
+	cmd.Env = append(os.Environ(), "APPDECK_EMOJI="+emoji, "APPDECK_ICON_OUT="+out)
+	if _, err := cmd.CombinedOutput(); err != nil {
+		return nil, false
+	}
+	data, err := os.ReadFile(out)
+	return data, err == nil && len(data) > 0
 }
 
 // bundleBinaryPath names the binary's home INSIDE the app's bundle — the

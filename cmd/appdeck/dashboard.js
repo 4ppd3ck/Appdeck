@@ -175,6 +175,7 @@ const ICONS = {
   star: _star,
   starFilled: _star.replace("/>", ' fill="currentColor" stroke="none"/>'),
   link: '<path d="M9 15l6-6"/><path d="M11 6.5l1.2-1.2a4 4 0 0 1 5.6 5.6L16.6 12.1"/><path d="M13 17.5l-1.2 1.2a4 4 0 0 1-5.6-5.6L7.4 11.9"/>',
+  linkCheck: '<path d="M9 15l6-6"/><path d="M11 6.5l1.2-1.2a4 4 0 0 1 5.6 5.6L16.6 12.1"/><path d="M13 17.5l-1.2 1.2a4 4 0 0 1-5.6-5.6L7.4 11.9"/><path d="M15.5 18.5l2 2 3.5-3.5"/>',
   // brand
   prism: '<path d="M8.81 6.96A1.3 1.3 0 0 1 11.19 6.96L15.45 16.68A1.3 1.3 0 0 1 14.26 18.5L5.74 18.5A1.3 1.3 0 0 1 4.55 16.68Z"/><path d="M1.75 14L6 12.6"/><path d="M14.6 11.4L21.5 8.5M15.3 13.3H21.5M16 15.2l5.5 2.8"/>',
 };
@@ -250,7 +251,7 @@ function toast(msg, cls = "", appId = null) {
     const app = appId && apps.find(a => a.id === appId);
     if (app) {
       const view = document.createElement("button");
-      view.className = "btn ghost";
+      view.className = "btn-ghost";
       view.innerHTML = svg("logs") + " Log";
       view.title = "Open this app's log";
       view.addEventListener("click", () => { openLogs(app); t.remove(); });
@@ -353,7 +354,7 @@ function cardHtml(a) {
   const openSlot = openAction || `<span class="icon-only-action action-placeholder" aria-hidden="true"></span>`;
   const exposeLabel = a.exposed ? "Remove OS shortcut" : "Expose to the OS";
   const exposeAction = !hiddenCardActions.has("expose")
-    ? `<button type="button" class="btn-ghost icon-only-action expose-action" data-act="expose" data-id="${a.id}" aria-label="${exposeLabel} for ${escapeHtml(a.name)}" title="${escapeHtml(exposeTip(a))}" ${a.exposeable ? "" : "disabled"}>${svg("link", 16)}</button>`
+    ? `<button type="button" class="btn-ghost icon-only-action expose-action${a.exposed ? " expose-on" : ""}" data-act="expose" data-id="${a.id}" aria-label="${exposeLabel} for ${escapeHtml(a.name)}" aria-pressed="${a.exposed ? "true" : "false"}" title="${escapeHtml(exposeTip(a))}" ${a.exposeable ? "" : "disabled"}>${svg(a.exposed ? "linkCheck" : "link", 16)}</button>`
     : "";
   const privilegeAction = !hiddenCardActions.has("privilege") ? privilegeButton(a) : "";
   const uninstallAction = !hiddenCardActions.has("uninstall")
@@ -642,8 +643,9 @@ document.addEventListener("keydown", (e) => {
     closeMobileNav(true);
     return;
   }
-  if (e.key === "/" && document.activeElement !== filterInput &&
-      !e.metaKey && !e.ctrlKey && !e.altKey) {
+  const activeTag = document.activeElement?.tagName;
+  const isEditing = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT" || document.activeElement?.isContentEditable;
+  if (e.key === "/" && !isEditing && !e.metaKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
     filterInput.focus();
   } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -659,6 +661,8 @@ document.addEventListener("keydown", (e) => {
     const f = document.getElementById("apptab-frame-" + activeTabId);
     if (f) f.src = f.src;
   } else if (e.key === "Escape") {
+    const confirmOv = document.getElementById("confirm-overlay");
+    if (confirmOv && confirmOv.classList.contains("show")) { resolveConfirm(false); return; }
     const cardOptions = document.querySelector(".card-options[open]");
     if (cardOptions) {
       e.preventDefault();
@@ -671,8 +675,7 @@ document.addEventListener("keydown", (e) => {
     if (sheet && sheet.classList.contains("show")) { closeSettings(); return; }
     if (categoryFilter) { applyCategory(""); return; }
     if (document.activeElement === filterInput) filterInput.blur();
-    // The 🎨/🖼 pickers are side panels previewing over the live deck — Esc closes them.
-    document.querySelectorAll(".overlay.side.show, .overlay.page.show").forEach(o => o.classList.remove("show"));
+    document.querySelectorAll(".overlay.show").forEach(o => o.classList.remove("show"));
   }
 });
 
@@ -1006,6 +1009,11 @@ function settingsSlotBody() {
 }
 
 function homeSettingsBody() {
+  // Auto-revert unsaved theme/background previews when leaving a section or closing Settings.
+  const tc = document.getElementById("theme-cancel");
+  if (tc && !tc.disabled) tc.click();
+  const bc = document.getElementById("background-cancel");
+  if (bc && !bc.disabled) bc.click();
   // The visiting section body returns to its donor dialog (tagged when it
   // moved in), so each tool's markup always exists exactly once.
   const cur = settingsSlotBody();
@@ -1049,6 +1057,17 @@ function openSettings(section) {
   if (def.load) def.load();
   // Prism-style floating sheet: the deck stays visible behind the scrim.
   document.getElementById("settings-overlay").classList.add("show");
+  const sq = ($("#settings-search")?.value || "").trim().toLowerCase();
+  if (sq) {
+    const hit = [...slot.querySelectorAll(".sgroup:not([hidden]), .srow")]
+      .find(el => el.textContent.toLowerCase().includes(sq));
+    if (hit) {
+      hit.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      hit.classList.remove("search-hit");
+      void hit.offsetWidth;
+      hit.classList.add("search-hit");
+    }
+  }
 }
 
 function closeSettings() {
@@ -1157,11 +1176,30 @@ document.getElementById("settings-slot").addEventListener("click", async (e) => 
   }
 });
 
-// Settings search: filters the section list; Enter opens the first match.
+// Settings search: filters the section list by label, subtitle, and keywords; Enter opens the first match.
+const SETTINGS_KEYWORDS = {
+  general:     "sort layout grid list window browser tab card buttons menu bar tray updates",
+  featured:    "curated templates store starter",
+  import:      "file folder url git clone zip tar rar exe appimage html installer",
+  downloads:   "save directory ask destination",
+  privacy:     "lan wifi reachability port firewall network",
+  startup:     "login autostart timeout storage move drive volume",
+  backup:      "export import deck update origin restore removed forgotten",
+  appearance:  "theme pack accent color preset",
+  backgrounds: "backdrop gradient brightness opacity transparency",
+  iconpacks:   "icons restyle",
+  security:    "scan clamav virustotal api key self-test",
+  prereqs:     "toolchains python node go rust uv git",
+  limits:      "size ceiling memory disk body expanded html",
+  about:       "version build mode platform",
+};
 $("#settings-search").addEventListener("input", (e) => {
   const q = e.target.value.trim().toLowerCase();
   document.querySelectorAll("#settings-nav [data-ssec]").forEach(b => {
-    b.style.display = !q || b.textContent.toLowerCase().includes(q) ? "" : "none";
+    const key = b.dataset.ssec;
+    const def = SETTINGS_SECTIONS[key] || {};
+    const hay = `${b.textContent} ${def.sub || ""} ${SETTINGS_KEYWORDS[key] || ""}`.toLowerCase();
+    b.style.display = !q || hay.includes(q) ? "" : "none";
   });
 });
 $("#settings-search").addEventListener("keydown", (e) => {
@@ -1174,6 +1212,29 @@ document.getElementById("settings-nav").addEventListener("click", (e) => {
   const b = e.target.closest("[data-ssec]");
   if (b) openSettings(b.dataset.ssec);
 });
+
+// ---- Reusable DOM confirm modal (works in WKWebView / WebView2 / WebKitGTK / browsers) ----
+let _confirmResolve = null;
+function resolveConfirm(val) {
+  $("#confirm-overlay").classList.remove("show");
+  if (_confirmResolve) { const r = _confirmResolve; _confirmResolve = null; r(val); }
+}
+function uiConfirm(message, { title = "Confirm", okText = "Continue", cancelText = "Cancel", danger = false } = {}) {
+  if (_confirmResolve) resolveConfirm(false);
+  $("#confirm-title").textContent = title;
+  $("#confirm-msg").textContent = message;
+  const ok = $("#confirm-ok"), cancel = $("#confirm-cancel");
+  ok.textContent = okText;
+  cancel.textContent = cancelText;
+  ok.className = danger ? "btn-danger" : "btn-primary";
+  $("#confirm-overlay").classList.add("show");
+  ok.focus();
+  return new Promise(res => { _confirmResolve = res; });
+}
+$("#confirm-ok").addEventListener("click", () => resolveConfirm(true));
+$("#confirm-cancel").addEventListener("click", () => resolveConfirm(false));
+$("#confirm-close").addEventListener("click", () => resolveConfirm(false));
+$("#confirm-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) resolveConfirm(false); });
 
 // ---- Duration formatter (hero tile + inspector usage) ------------------------
 function fmtDur(sec) {
@@ -1426,11 +1487,31 @@ function refreshImportDialog() {
   importFile = $("#import-file-input").files[0] || importFile;
   $("#import-filename").textContent = importFile ? importFile.name : "";
   const isExe = importFile && /\.(exe|msi)$/i.test(importFile.name);
-  $("#exe-row").style.display = isExe || (!importFile && !$("#import-folder").value && !$("#import-url").value) ? "" : "";
+  $("#exe-row").style.display = importFile ? "" : "none";
+  const showSilent = Boolean(isExe && hostOS === "windows");
+  $("#import-silent-row").style.display = showSilent ? "" : "none";
+  if (!showSilent) $("#import-silent").checked = false;
   if (isExe && !$("#import-name").value) {
     $("#import-name").value = importFile.name.replace(/\.[^.]+$/, "").replace(/[._-]+/g, " ").trim();
   }
+  const rawUrl = $("#import-url").value.trim();
+  const urlValid = /^(https?:\/\/\S+|git@\S+:\S+|ssh:\/\/\S+)$/i.test(rawUrl);
+  const urlHint = $("#import-url-hint");
+  if (urlHint) {
+    if (!rawUrl) {
+      urlHint.hidden = true;
+    } else if (!urlValid) {
+      urlHint.hidden = false;
+      urlHint.textContent = "Enter a valid http(s)://, ssh://, or git@ URL";
+    } else {
+      urlHint.hidden = false;
+      const isGit = /(\.git(?:$|[?#])|^(?:git@|ssh:\/\/)|\/\/(?:github|gitlab|bitbucket)\.[^/]+\/[^/]+\/[^/]+(?:\/tree\/|$))/i.test(rawUrl);
+      urlHint.textContent = isGit ? "Git repository — will clone and import" : "Direct download — archive or binary";
+    }
+  }
   $("#import-go").disabled = !importFile;
+  $("#import-folder-go").disabled = !$("#import-folder").value.trim();
+  $("#import-url-go").disabled = !urlValid;
   $("#port-row").style.display = $("#import-kind").value === "web" ? "" : "none";
 }
 $("#import-choose").addEventListener("click", () => $("#import-file-input").click());
@@ -1442,6 +1523,23 @@ $("#import-choose").addEventListener("click", () => $("#import-file-input").clic
 }
 $("#import-kind").addEventListener("change", refreshImportDialog);
 $("#import-name").addEventListener("input", () => {});
+$("#import-folder").addEventListener("input", refreshImportDialog);
+$("#import-url").addEventListener("input", refreshImportDialog);
+$("#import-url").addEventListener("drop", (e) => {
+  const txt = (e.dataTransfer && (e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain"))) || "";
+  if (txt.trim()) {
+    e.preventDefault();
+    $("#import-url").value = txt.trim().split(/\r?\n/)[0];
+    refreshImportDialog();
+  }
+});
+$("#import-folder-pick").addEventListener("click", async () => {
+  const path = await prereqPick("import", "folder");
+  if (!path) return;
+  $("#import-folder").value = path;
+  refreshImportDialog();
+});
+refreshImportDialog();
 const dz = $("#drop-zone");
 ["dragover", "dragenter"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
@@ -1450,6 +1548,22 @@ dz.addEventListener("drop", (e) => {
   if (!file) return;
   importFile = file;
   refreshImportDialog();
+});
+// Dropping a file anywhere on the deck opens Settings -> Import app with it pre-loaded.
+document.body.addEventListener("dragover", (e) => {
+  if (e.target.closest(".dropzone") || $(".overlay.show")) return;
+  if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault();
+});
+document.body.addEventListener("drop", (e) => {
+  if (e.target.closest(".dropzone") || $(".overlay.show")) return;
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!file) return;
+  e.preventDefault();
+  importFile = file;
+  openSettings("import");
+  refreshImportDialog();
+  const w = platformMismatch(file.name);
+  if (w) toast(w, "err");
 });
 
 // ---- import-progress dock ----
@@ -1774,7 +1888,6 @@ function updateLimitsUI() {
   $("#limits-hint").style.display = limitsState.dirty ? "" : "none";
 }
 
-$("#menu-limits").addEventListener("click", () => openSettings("limits"));
 $("#limits-close").addEventListener("click", () => $("#limits-overlay").classList.remove("show"));
 $("#limits-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) $("#limits-close").click(); });
 for (const [, inId, selId] of limitsRows()) {
@@ -1815,7 +1928,7 @@ async function postImport(query, body) {
   // upload; the server still verifies binary headers as the hard gate.
   const params = new URLSearchParams(query.replace(/^\?/, ""));
   const probeName = params.get("name") || (params.get("url") || "").split("/").filter(Boolean).pop() || "";
-  if (!confirmPlatform(decodeURIComponent(probeName), probeName)) return null;
+  if (!(await confirmPlatform(decodeURIComponent(probeName), probeName))) return null;
   const jobId = watchImportJob(`Importing…`);
   const sep = query.includes("?") ? "&" : "?";
   const res = await fetch(`/api/import${query}${sep}jobid=${encodeURIComponent(jobId)}`, { method: "POST", body });
@@ -1836,7 +1949,7 @@ async function postImport(query, body) {
     // The server's platform gate refused the import with the evidence in
     // out.error; the user can still force a source import, the same way
     // the pre-flight platform ask can be overridden.
-    if (!confirm(`${out.error}\n\nImport it anyway and try from source?`)) return null;
+    if (!(await uiConfirm(`${out.error}\n\nImport it anyway and try from source?`, { title: "Platform mismatch", okText: "Import anyway" }))) return null;
     return postImport(`${query}${sep}force=1`, body);
   } else {
     toast(out.error || "Import failed", "err");
@@ -1861,7 +1974,7 @@ async function updateFromOrigin(app, wasRunning, force = false) {
       await refresh();
       if (wasRunning) await act(app.id, "start");
     } else if (out.platformBlocked) {
-      if (!confirm(`${out.error}\n\nImport it anyway and try from source?`)) return false;
+      if (!(await uiConfirm(`${out.error}\n\nImport it anyway and try from source?`, { title: "Platform mismatch", okText: "Import anyway" }))) return false;
       return updateFromOrigin(app, wasRunning, true);
     } else if (!out.pendingSecurity) {
       toast(out.error || `Update of ${app.name} failed`, "err");
@@ -1882,7 +1995,7 @@ async function updateAllFromOrigin() {
     return;
   }
   const names = list.map(a => `  · ${a.name}`).join("\n");
-  if (!confirm(`Update ${list.length} app(s) from their origins?\n\n${names}\n\nEach one is stopped, re-imported in place, and started again if it was running. Watch the progress dock.`)) return;
+  if (!(await uiConfirm(`Update ${list.length} app(s) from their origins?\n\n${names}\n\nEach one is stopped, re-imported in place, and started again if it was running. Watch the progress dock.`, { title: "Update apps", okText: "Update all" }))) return;
   let done = 0;
   for (const app of list) {
     const wasRunning = app.running;
@@ -2014,14 +2127,14 @@ async function loadThemePacks() {
       list.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px">` + themePacks.map(t =>
         `<span style="display:inline-flex;gap:6px;align-items:center">` +
         `<button class="btn ${t.applied ? "btn-primary" : "ghost"}" data-theme-preview="${escapeHtml(t.name)}" title="Preview ${escapeHtml(t.name)}${t.hasIcons ? " (pack also has app icons — those land on Apply)" : ""}">${t.hasPreview ? `<img class="theme-thumb" src="/api/themes/preview/${encodeURIComponent(t.name)}" alt="">` : ""}${t.applied ? "● " : ""}${escapeHtml(t.name)}</button>` +
-        (t.builtin ? "" : `<button class="btn ghost" data-theme-delete="${escapeHtml(t.name)}" title="Delete ${escapeHtml(t.name)}" aria-label="Delete">${svg("trash", 13)}</button>`) +
+        (t.builtin ? "" : `<button class="btn-ghost" data-theme-delete="${escapeHtml(t.name)}" title="Delete ${escapeHtml(t.name)}" aria-label="Delete">${svg("trash", 13)}</button>`) +
         `</span>`).join("") + `</div>`;
     } else {
       list.innerHTML = `<p class="muted">No custom packs yet — import one below.</p>`;
     }
     list.querySelectorAll("[data-theme-preview]").forEach(b => b.addEventListener("click", () => themePreview(b.dataset.themePreview)));
     list.querySelectorAll("[data-theme-delete]").forEach(b => b.addEventListener("click", async () => {
-      if (!confirm(`Delete theme "${b.dataset.themeDelete}"?`)) return;
+      if (!(await uiConfirm(`Delete theme "${b.dataset.themeDelete}"?`, { title: "Delete theme", okText: "Delete", danger: true }))) return;
       const res = await api("/api/themes/delete", { name: b.dataset.themeDelete });
       toast(res.note || res.error || "removed", res.ok ? "ok" : "err");
       if (res.ok) await loadThemePacks(); // resets the preview to the applied state
@@ -2603,7 +2716,7 @@ async function loadBackgrounds() {
       list.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px">` + bgPacks.map(b =>
         `<span style="display:inline-flex;gap:6px;align-items:center">` +
         `<button class="btn ${b.applied ? "btn-primary" : "ghost"}" data-bg-preview="${escapeHtml(b.name)}" aria-pressed="${b.applied}" title="Preview ${escapeHtml(b.name)}">${b.applied ? "✓ " : ""}${escapeHtml(b.name)}</button>` +
-        (b.builtin ? "" : `<button class="btn ghost" data-bg-delete="${escapeHtml(b.name)}" title="Delete ${escapeHtml(b.name)}" aria-label="Delete">${svg("trash", 13)}</button>`) +
+        (b.builtin ? "" : `<button class="btn-ghost" data-bg-delete="${escapeHtml(b.name)}" title="Delete ${escapeHtml(b.name)}" aria-label="Delete">${svg("trash", 13)}</button>`) +
         `</span>`).join("") + `</div>`;
     } else {
       list.innerHTML = `<p class="muted">No background packs installed.</p>`;
@@ -2614,7 +2727,7 @@ async function loadBackgrounds() {
       bgPreviewPack(); bgRefreshButtons();
     }));
     list.querySelectorAll("[data-bg-delete]").forEach(b => b.addEventListener("click", async () => {
-      if (!confirm(`Delete background "${b.dataset.bgDelete}"?`)) return;
+      if (!(await uiConfirm(`Delete background "${b.dataset.bgDelete}"?`, { title: "Delete background", okText: "Delete", danger: true }))) return;
       const res = await api("/api/backgrounds/delete", { name: b.dataset.bgDelete });
       toast(res.note || res.error || "removed", res.ok ? "ok" : "err");
       if (res.ok) await loadBackgrounds(); // resets the preview to the applied state
@@ -2736,7 +2849,7 @@ function iconPackRenderVariants() {
   const id = $("#iconpack-app").value;
   if (!id) { box.innerHTML = `<span class="muted">pick an app above</span>`; return; }
   const bust = Date.now();
-  const tile = (pack, label) => `<button class="btn ghost" data-ip-one="${escapeHtml(pack)}" title="Give this app the ${escapeHtml(label)} icon" style="padding:6px;line-height:0">` +
+  const tile = (pack, label) => `<button class="btn-ghost" data-ip-one="${escapeHtml(pack)}" title="Give this app the ${escapeHtml(label)} icon" style="padding:6px;line-height:0">` +
     `<img src="/api/icon?id=${encodeURIComponent(id)}${pack ? `&pack=${encodeURIComponent(pack)}` : ""}&t=${bust}" alt="" style="width:40px;height:40px;border-radius:9px;display:block" onerror="this.replaceWith(document.createTextNode('📦'))">` +
     `</button>`;
   let html = tile("original", "original (backed-up)");
@@ -2768,7 +2881,7 @@ async function loadIconPacks() {
       list.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px">` + iconPacks.map(p =>
         `<span style="display:inline-flex;gap:6px;align-items:center">` +
         `<button class="btn ${iconPackPreview === p.name || (!iconPackPreview && p.applied) ? "btn-primary" : "ghost"}" data-ip-preview="${escapeHtml(p.name)}" title="Preview ${escapeHtml(p.name)} — ${p.count} icons">${(!iconPackPreview && p.applied) ? "● " : ""}${escapeHtml(p.name)}</button>` +
-        (p.builtin ? "" : `<button class="btn ghost" data-ip-delete="${escapeHtml(p.name)}" title="Delete ${escapeHtml(p.name)}" aria-label="Delete">${svg("trash", 13)}</button>`) +
+        (p.builtin ? "" : `<button class="btn-ghost" data-ip-delete="${escapeHtml(p.name)}" title="Delete ${escapeHtml(p.name)}" aria-label="Delete">${svg("trash", 13)}</button>`) +
         `</span>`).join("") + `</div>`;
       list.querySelectorAll("[data-ip-preview]").forEach(b => b.addEventListener("click", () => {
         iconPackPreview = iconPackPreview === b.dataset.ipPreview ? null : b.dataset.ipPreview;
@@ -2777,7 +2890,7 @@ async function loadIconPacks() {
         iconPackRenderVariants();
       }));
       list.querySelectorAll("[data-ip-delete]").forEach(b => b.addEventListener("click", async () => {
-        if (!confirm(`Delete icon pack "${b.dataset.ipDelete}"?`)) return;
+        if (!(await uiConfirm(`Delete icon pack "${b.dataset.ipDelete}"?`, { title: "Delete icon pack", okText: "Delete", danger: true }))) return;
         const res = await api("/api/iconpacks/delete", { name: b.dataset.ipDelete });
         toast(res.note || res.error || "removed", res.ok ? "ok" : "err");
         if (res.ok) await loadIconPacks();
@@ -2965,10 +3078,7 @@ $("#background-git-go").addEventListener("click", async () => {
   });
 }
 
-// ---- launcher self-update (⚙ ▸ ⬆ Update launcher…) — two ways ----
-{
-  let updateFile = null;
-  // platformMismatch inspects a file or asset name for OS/arch markers and
+// platformMismatch inspects a file or asset name for OS/arch markers and
 // returns a warning string when it clearly was not built for this launcher
 // ("", or an empty/unknown name, means no opinion). Best-effort pre-flight:
 // the server still verifies the actual binary headers after upload.
@@ -3007,10 +3117,10 @@ function platformMismatch(name) {
 
 // confirmPlatform checks a file name pre-flight and, on a mismatch, asks
 // the user whether to continue anyway. Returns false when declined.
-function confirmPlatform(name, what) {
+async function confirmPlatform(name, what) {
   const warn = platformMismatch(name);
   if (!warn) return true;
-  return confirm(`${warn}\n\nIt will most likely fail to install or run.\n\nContinue with ${what || name} anyway?`);
+  return uiConfirm(`${warn}\n\nIt will most likely fail to install or run.\n\nContinue with ${what || name} anyway?`, { title: "Platform mismatch", okText: "Continue anyway" });
 }
 
 // flavorWarning describes a cross-line pick — plain launcher (folder mode)
@@ -3024,11 +3134,15 @@ function flavorWarning(info) {
 }
 // confirmFlavor is the click-time gate for a cross-line install, the same
 // shape confirmPlatform gives wrong-platform files.
-function confirmFlavor(info) {
+async function confirmFlavor(info) {
   const warn = flavorWarning(info);
   if (!warn) return true;
-  return confirm(`${warn}\n\nContinue anyway?`);
+  return uiConfirm(`${warn}\n\nContinue anyway?`, { title: "Switch release line", okText: "Continue anyway" });
 }
+
+// ---- launcher self-update (⚙ ▸ ⬆ Update launcher…) — two ways ----
+{
+  let updateFile = null;
 
 let ghInfo = null; // last /api/update/check response
 const updateCheckDay = 24 * 60 * 60 * 1000;
@@ -3267,8 +3381,8 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
   const oneClickUpdate = async (info) => {
     if (stagedUpdateToken) { await commitStagedUpdate(bannerGo, true); return; }
     if (!info || !info.asset) return;
-    if (!confirmPlatform(info.asset.name, `release ${info.tag}`)) return;
-    if (!confirmFlavor(info)) return;
+    if (!(await confirmPlatform(info.asset.name, `release ${info.tag}`))) return;
+    if (!(await confirmFlavor(info))) return;
     bannerGo.disabled = true;
     const label = bannerGo.textContent;
     bannerGo.textContent = "Downloading…";
@@ -3466,8 +3580,8 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     const button = $("#update-gh-install");
     if (stagedUpdateToken) { await commitStagedUpdate(button); return; }
     if (!ghInfo || !ghInfo.asset) return;
-    if (!confirmPlatform(ghInfo.asset.name, `release ${ghInfo.tag}`)) return;
-    if (!confirmFlavor(ghInfo)) return;
+    if (!(await confirmPlatform(ghInfo.asset.name, `release ${ghInfo.tag}`))) return;
+    if (!(await confirmFlavor(ghInfo))) return;
     await prepareUpdate(
       () => api("/api/update?phase=prepare", { source: "github", tag: $("#update-tag").value.trim(), stall: parseInt($("#update-stall").value, 10) || 0 }),
       button,
@@ -3533,7 +3647,7 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     const button = $("#update-go");
     if (stagedUpdateToken) { await commitStagedUpdate(button); return; }
     if (!updateFile) return;
-    if (!confirmPlatform(updateFile.name, updateFile.name)) return;
+    if (!(await confirmPlatform(updateFile.name, updateFile.name))) return;
     const file = updateFile;
     await prepareUpdate(
       async () => {
@@ -3619,17 +3733,17 @@ function prereqRowHtml(t) {
     : `<span class="muted">not installed</span>`;
   const installRow = t.installable
     ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
-         <button class="btn ghost" data-prereq-install="${t.id}">Install — default location</button>
-         <button class="btn ghost" data-prereq-install-pick="${t.id}">Install to folder…</button>
+         <button class="btn-ghost" data-prereq-install="${t.id}">Install — default location</button>
+         <button class="btn-ghost" data-prereq-install-pick="${t.id}">Install to folder…</button>
        </div>`
     : (t.installNote ? `<p class="muted" style="margin:4px 0">${t.installNote}</p>` : "");
   const reqBy = t.requiredBy && t.requiredBy.length
     ? `<p class="muted" style="margin:4px 0">needed by: ${t.requiredBy.join(", ")}</p>` : "";
   const pathRow = t.installed || true
     ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">
-         <button class="btn ghost" data-prereq-register-pick="${t.id}">Register path…</button>
-         ${t.custom ? `<button class="btn ghost" data-prereq-clear="${t.id}">Clear</button>` : ""}
-         ${t.removable ? `<button class="btn ghost" data-prereq-remove="${t.id}" title="Delete the copy the launcher installed and clear its path"><span data-ic="trash" data-ics="13"></span> Remove installed copy</button>` : ""}
+         <button class="btn-ghost" data-prereq-register-pick="${t.id}">Register path…</button>
+         ${t.custom ? `<button class="btn-ghost" data-prereq-clear="${t.id}">Clear</button>` : ""}
+         ${t.removable ? `<button class="btn-ghost" data-prereq-remove="${t.id}" title="Delete the copy the launcher installed and clear its path"><span data-ic="trash" data-ics="13"></span> Remove installed copy</button>` : ""}
        </div>
        <p class="muted" style="margin:4px 0 0;font-size:11px">Registering: ${t.pointHint}</p>`
     : "";
@@ -3697,7 +3811,7 @@ async function loadPrereqs() {
     }));
     list.querySelectorAll("[data-prereq-remove]").forEach((btn) => btn.addEventListener("click", async () => {
       const id = btn.dataset.prereqRemove;
-      if (!confirm(`Remove the ${id} copy the launcher installed (delete its files and clear the path)?`)) return;
+      if (!(await uiConfirm(`Remove the ${id} copy the launcher installed (delete its files and clear the path)?`, { title: "Remove prerequisite", okText: "Remove", danger: true }))) return;
       try {
         const out = await api("/api/presets/remove", { tool: id });
         toast(out.ok ? (out.note || "removed") : (out.error || "remove failed"), out.ok ? "ok" : "err");
@@ -3781,7 +3895,7 @@ groupsEl.addEventListener("dragleave", (e) => {
   const zone = e.target.closest(".group[data-drop]");
   if (zone) zone.classList.remove("dragover");
 });
-groupsEl.addEventListener("drop", (e) => {
+groupsEl.addEventListener("drop", async (e) => {
   const zone = e.target.closest(".group[data-drop]");
   if (!zone) return;
   e.preventDefault();
@@ -3792,7 +3906,7 @@ groupsEl.addEventListener("drop", (e) => {
   const app = apps.find(a => a.id === id);
   if (!app || app.desktop) return;
   const enabled = zone.dataset.drop === "wifi";
-  if (enabled && !confirm(`Put “${app.name}” on the Wi-Fi?\nEvery device on this network will be able to open it.`)) return;
+  if (enabled && !(await uiConfirm(`Put “${app.name}” on the Wi-Fi?\nEvery device on this network will be able to open it.`, { title: "Share on Wi-Fi", okText: "Share" }))) return;
   flipNetwork(id, enabled);
 });
 groupsEl.addEventListener("click", (e) => {
@@ -3833,7 +3947,7 @@ async function act(id, action, port, securityOverride) {
     else if (res.securityHold) {
       // Start-gate: the app is flagged — show what was found and ask.
       const why = (res.findings || []).map(f => `• (${f.severity}) ${f.detail}`).join("\n") || "critical security findings";
-      if (confirm(`"${res.name || id}" is flagged by the security scan:\n\n${why}\n\nStart it anyway?`)) {
+      if (await uiConfirm(`"${res.name || id}" is flagged by the security scan:\n\n${why}\n\nStart it anyway?`, { title: "Security warning", okText: "Start anyway", danger: true })) {
         busy.delete(id);
         return act(id, action, port, true);
       }
@@ -3950,7 +4064,7 @@ groupsEl.addEventListener("click", async (e) => {
     // sections, just like dragging the card to the other section.
     if (app.desktop) return;
     const enabled = !app.network;
-    if (enabled && !confirm(`Put “${app.name}” on the Wi-Fi?\nEvery device on this network will be able to open it.`)) return;
+    if (enabled && !(await uiConfirm(`Put “${app.name}” on the Wi-Fi?\nEvery device on this network will be able to open it.`, { title: "Share on Wi-Fi", okText: "Share" }))) return;
     await flipNetwork(id, enabled);
   } else if (action === "privilege") {
     // 🔓 per-app privilege: on = the app launches with its own OS-level
@@ -3967,7 +4081,7 @@ groupsEl.addEventListener("click", async (e) => {
       msg = `Elevate “${app.name}” out of the launcher's macOS identity?\n\nIts privacy grants (Full Disk Access etc.) will belong to the app alone. macOS never asks for these — AppDeck opens the app's own ${app.id}.app in Finder next to the Full Disk Access pane; drag it in there once. AppDeck itself never gains access, and other apps stay Inherited under the launcher's identity.`;
     }
     if (app.running) msg += `\n\n${app.name} is running — it will be stopped and started again right away, so the change applies now.`;
-    if (enable && !confirm(msg)) return;
+    if (enable && !(await uiConfirm(msg, { title: "Elevate app", okText: "Elevate" }))) return;
     const res = await api("/api/privilege", { id, enabled: enable });
     toast(res.note || res.error || "saved", res.ok ? "ok" : "err");
     await refresh();
@@ -4003,8 +4117,8 @@ groupsEl.addEventListener("click", async (e) => {
           ? `Uninstall ${app.name}?\n\nThis app is packed inside the launcher. It is removed from the deck and stays removed — restore it any time from Deck tools.`
           : `Uninstall ${app.name}?\n\nThis app is registered in apps.json. Uninstalling removes its entry there and deletes the app folder.`)
       : `Uninstall ${app.name}?\n\nThe app folder will be removed.`;
-    if (!confirm(ask)) return;
-    const removeData = confirm("Also delete the app's data folder?\n(databases/settings under AppDeck\\appdata)\n\nOK = delete data too   ·   Cancel = keep data");
+    if (!(await uiConfirm(ask, { title: "Uninstall app", okText: "Uninstall", danger: true }))) return;
+    const removeData = await uiConfirm("Also delete the app's data folder?\n(databases/settings under AppDeck's appdata)", { title: "App data", okText: "Delete data", cancelText: "Keep data", danger: true });
     const res = await api("/api/uninstall", { id, removeData });
     if (res.error) { toast(res.error, "err"); return; }
     toast(res.note || `${id} uninstalled`, "ok");
@@ -4316,7 +4430,7 @@ $("#menu-apps-visibility").addEventListener("click", async () => {
   const ask = next
     ? "Limit the app list to this computer?\n\nDevices on the Wi-Fi will no longer be able to read which apps this deck runs (the dashboard itself keeps working; cross-port tools like Wi-Fi Guard lose the list from other devices)."
     : "Let the Wi-Fi read the app list again?\n\nAny device on this network will be able to see which apps this deck runs (names and ports only — no logs).";
-  if (!confirm(ask)) return;
+  if (!(await uiConfirm(ask, { title: "App list on network", okText: "Confirm" }))) return;
   try {
     const res = await api("/api/launcher-settings", { hideAppsInventory: next });
     toast(res.note || res.error || "saved", res.ok ? "ok" : "err");
@@ -4331,7 +4445,7 @@ $("#menu-lan-mode").addEventListener("click", async () => {
   const ask = next
     ? "Limit the dashboard to this computer?\n\nFrom the Wi-Fi, the app list and app LOGS will no longer be visible — shared apps keep their own addresses and stay reachable."
     : "Make the dashboard reachable from the Wi-Fi again?\n\nAnyone on this network will be able to see the app list and read app logs.";
-  if (!confirm(ask)) return;
+  if (!(await uiConfirm(ask, { title: "Dashboard reachability", okText: "Confirm" }))) return;
   try {
     const res = await api("/api/launcher-settings", { dashboardLoopback: next });
     toast(res.note || res.error || "saved", res.ok ? "ok" : "err");
@@ -4702,8 +4816,7 @@ $("#btn-quit").addEventListener("click", async () => {
   // JS UIDelegate is implemented), so confirm() would silently return false
   // and the button would do nothing; browser/app-window hosts keep the
   // confirmation.
-  if (hostWindow !== "native" &&
-      !confirm("Quit the launcher?\n\nApps it started will be stopped.")) return;
+  if (!(await uiConfirm("Quit the launcher?\n\nApps it started will be stopped.", { title: "Quit AppDeck", okText: "Quit", danger: true }))) return;
   // Best effort: close the app windows/tabs this page opened before quitting.
   Object.keys(openWins).forEach(closeAppWindow);
   openTabs.slice().forEach(t => closeAppTab(t.id));
@@ -4780,7 +4893,7 @@ function renderStorage(st) {
       <span style="display:flex;gap:8px">
         <input id="st-newname" class="modal-input" placeholder="T7" style="flex:1">
         <input id="st-newpath" class="modal-input" placeholder="/Volumes/T7/…" style="flex:2">
-        <button class="btn ghost" id="st-addloc">Add</button>
+        <button class="btn-ghost" id="st-addloc">Add</button>
       </span>
     </label>`;
   document.querySelector(`input[name=st-mode][value=${ext ? st.mode : "local"}]`)?.click();
@@ -4798,8 +4911,8 @@ function renderStorage(st) {
     storageOp({ op: "move", mode: picked.value, location: $("#st-loc") ? $("#st-loc").value : "" }, "Move");
   });
   $("#st-reset")?.addEventListener("click", () => storageOp({ op: "reset" }, "Reset"));
-  $("#st-cleanup")?.addEventListener("click", () => {
-    if (confirm("Delete the saved copies of this app's previous placement?"))
+  $("#st-cleanup")?.addEventListener("click", async () => {
+    if (await uiConfirm("Delete the saved copies of this app's previous placement?", { title: "Cleanup", okText: "Delete", danger: true }))
       storageOp({ op: "cleanup" }, "Cleanup");
   });
   $("#st-addloc").addEventListener("click", async () => {

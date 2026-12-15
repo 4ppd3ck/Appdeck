@@ -358,7 +358,6 @@ for target in $TARGETS; do
         mkdir -p "$EMB/bin" "$EMB/assets"
         ONLY_FLAG=""
         if [ -n "$ONLY_APPS" ]; then
-            echo "-- -only $ONLY_APPS (packing only the named apps)"
             ONLY_FLAG="-only $ONLY_APPS"
         fi
         go run ./tools/genembedded -root "$PROJECT_ROOT" -apps apps.json \
@@ -413,7 +412,6 @@ for target in $TARGETS; do
     fi
 
     # ---- the launcher executable -------------------------------------------
-    echo "-- $out"
     ldflags="$LDFLAGS"
     [ "$os" = "windows" ] && ldflags="-H windowsgui $LDFLAGS"
     TAGS="gui"
@@ -478,10 +476,4 @@ if ! [ -s "$OUT/SHA256SUMS" ]; then
 fi
 cat "$OUT/SHA256SUMS"
 echo
-if [ "$ALL_IN_ONE" = "1" ]; then
-    echo "done. Ship the packaged appdeck-aio-<os>-<arch> release."
-else
-    echo "done. Small launcher shipped — apps install separately (Import, or drop app.json folders into Apps/)."
-    echo "Need the everything-inside build for a customer? ./release.sh --all-in-one"
-    echo "Only some apps inside the bundle?            ./release.sh --only descale,sentinel darwin/arm64"
-fi
+echo "done. Artifacts written to $OUT/"

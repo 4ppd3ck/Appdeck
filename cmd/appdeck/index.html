@@ -137,9 +137,9 @@
     <div class="modal-head"><span id="log-title">Logs</span><button class="x" id="log-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="log-tools">
       <input id="log-filter" class="modal-input" placeholder="Filter lines…" autocomplete="off" spellcheck="false" aria-label="Filter log lines">
-      <button class="btn ghost on" id="log-wrap" title="Toggle line wrapping"><span data-ic="logs"></span> Wrap</button>
-      <button class="btn ghost on" id="log-follow" title="Keep scrolling to new output as it arrives"><span data-ic="arrowDown"></span> Follow</button>
-      <button class="btn ghost" id="log-copy" title="Copy the whole log to the clipboard"><span data-ic="copy"></span> Copy</button>
+      <button class="btn btn-ghost on" id="log-wrap" title="Toggle line wrapping"><span data-ic="logs"></span> Wrap</button>
+      <button class="btn btn-ghost on" id="log-follow" title="Keep scrolling to new output as it arrives"><span data-ic="arrowDown"></span> Follow</button>
+      <button class="btn btn-ghost" id="log-copy" title="Copy the whole log to the clipboard"><span data-ic="copy"></span> Copy</button>
     </div>
     <pre id="log-body">…</pre>
   </div>
@@ -150,53 +150,85 @@
     <div class="modal-head"><span class="mh"><span data-ic="import"></span>Import app</span><button class="x page-close-btn" id="import-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body" id="import-body">
       <p class="muted">Everything lands in <code>Apps/</code> as a normal deck app — there is no install path to pick.</p>
-      <div id="drop-zone" class="dropzone">Drop a file here — or
-        <button class="btn ghost" id="import-choose">choose a file…</button>
-        <div id="import-filename" class="muted"></div>
+
+      <div class="sgroup">
+        <div class="sgroup-title">From file</div>
+        <div class="scard pad">
+          <div id="drop-zone" class="dropzone">Drop a file here — or
+            <button class="btn-ghost" id="import-choose">Choose a file…</button>
+            <div id="import-filename" class="muted"></div>
+          </div>
+          <label>App name
+            <input id="import-name" class="modal-input" placeholder="Auto-filled from the file name">
+          </label>
+          <div id="exe-row" style="display:none">
+            <label>Kind
+              <select id="import-kind" class="modal-input">
+                <option value="auto" selected>Auto-detect (sniffs the binary)</option>
+                <option value="desktop">Desktop app — launch it from a card</option>
+                <option value="web">Web app — serves a page on a port</option>
+              </select>
+            </label>
+            <div id="port-row" class="import-row-2" style="display:none">
+              <label>Port it listens on
+                <input id="import-port" class="modal-input" placeholder="Auto-assigned if empty" inputmode="numeric">
+              </label>
+              <label>Icon (emoji, optional)
+                <input id="import-icon" class="modal-input" placeholder="e.g. 🏠" maxlength="8">
+              </label>
+            </div>
+            <label>Arguments (optional, space-separated)
+              <input id="import-args" class="modal-input" placeholder="--mode portable">
+            </label>
+            <label class="chk" id="import-silent-row"><input type="checkbox" id="import-silent">
+              It's an installer — run it now with silent flags into the app folder (Windows, NSIS/Inno)</label>
+          </div>
+          <div class="preview-bar">
+            <button class="btn-primary" id="import-go" disabled>Import file</button>
+          </div>
+        </div>
       </div>
-      <label>App name
-        <input id="import-name" class="modal-input" placeholder="auto-filled from the file name">
-      </label>
-      <div id="exe-row" style="display:none">
-        <label>Kind
-          <select id="import-kind" class="modal-input">
-            <option value="auto" selected>Auto-detect (sniffs the binary)</option>
-            <option value="desktop">Desktop app — launch it from a card</option>
-            <option value="web">It serves a web page — open at a port</option>
-          </select>
-        </label>
-        <label id="port-row" style="display:none">Port it listens on
-          <input id="import-port" class="modal-input" placeholder="auto-assigned if empty" inputmode="numeric">
-          <input id="import-icon" class="modal-input" placeholder="Icon (emoji, optional) — e.g. 🏠" maxlength="8">
-        </label>
-        <label>Arguments (optional, space-separated)
-          <input id="import-args" class="modal-input" placeholder="--mode portable">
-        </label>
-        <label class="chk"><input type="checkbox" id="import-silent">
-          It's an installer — run it now with silent flags into the app folder (Windows, NSIS/Inno)</label>
+
+      <div class="sgroup">
+        <div class="sgroup-title">From local folder</div>
+        <div class="scard pad">
+          <label>Folder path (must already contain an <code>app.json</code>)
+            <span style="display:flex;gap:8px;align-items:center">
+              <input id="import-folder" class="modal-input" style="flex:1" placeholder="/path/to/app-folder">
+              <button class="btn-ghost" id="import-folder-pick" type="button" style="flex:0 0 auto">Browse…</button>
+            </span>
+          </label>
+          <div class="preview-bar">
+            <button class="btn-primary" id="import-folder-go" disabled>Import folder</button>
+          </div>
+        </div>
       </div>
-      <button class="btn primary" id="import-go" disabled>Import file</button>
-      <hr>
-      <label>…or import a folder that already has an <code>app.json</code>
-        <input id="import-folder" class="modal-input" placeholder="/path/to/app-folder">
-      </label>
-      <button class="btn ghost" id="import-folder-go">Import folder</button>
-      <hr>
-      <label>…or from a URL (zip/tar.gz/rar, .exe, .AppImage, .html) — or a git repository to clone
-        <input id="import-url" class="modal-input" placeholder="https://…/release.zip  ·  https://github.com/user/repo  ·  …/tree/main/Folder for one app of a monorepo">
-      </label>
-      <label>Give up after this many minutes of no progress
-        <select id="import-stall" class="modal-input">
-          <option value="2">2</option>
-          <option value="5" selected>5 (default)</option>
-          <option value="10">10</option>
-          <option value="30">30</option>
-          <option value="0">no limit</option>
-        </select>
-      </label>
-      <button class="btn ghost" id="import-url-go">Download &amp; install</button>
+
+      <div class="sgroup">
+        <div class="sgroup-title">From URL or Git repository</div>
+        <div class="scard pad">
+          <label>Download URL (<code>.zip</code>, <code>.tar.gz</code>, <code>.rar</code>, <code>.exe</code>, <code>.AppImage</code>, <code>.html</code>) or Git repository URL
+            <input id="import-url" class="modal-input" placeholder="https://…/release.zip or https://github.com/user/repo">
+          </label>
+          <span class="muted" id="import-url-hint" hidden></span>
+          <span class="muted">For one app inside a monorepo, paste its folder URL (e.g. <code>…/tree/main/Folder</code>).</span>
+          <label>Give up after this many minutes of no progress
+            <select id="import-stall" class="modal-input">
+              <option value="2">2</option>
+              <option value="5" selected>5 (default)</option>
+              <option value="10">10</option>
+              <option value="30">30</option>
+              <option value="0">No limit</option>
+            </select>
+          </label>
+          <div class="preview-bar">
+            <button class="btn-primary" id="import-url-go" disabled>Download &amp; install</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="import-pkg-offer" hidden></div>
     </div>
-    <div id="import-pkg-offer" hidden></div>
   </div>
 </div>
 
@@ -346,17 +378,12 @@
             <span class="srow-val" id="apps-vis-val"></span>
             <span class="chev" data-ic="chevronDown" data-ics="14"></span>
           </button>
-          <button class="srow" id="menu-limits" title="Import limits">
-            <span class="mi-ic" data-ic="speedLimiter"></span>
-            <span class="srow-copy"><span class="srow-t">Import limits…</span><span class="srow-hint">Size ceilings for imports — what a download/upload may weigh and how big an archive may expand on disk. 0 = no limit.</span></span>
-            <span class="chev" data-ic="chevronDown" data-ics="14"></span>
-          </button>
           <div class="srow" title="Dashboard listening port (takes effect on next restart)">
             <span class="mi-ic" data-ic="options"></span>
             <span class="srow-copy"><span class="srow-t">Dashboard port</span><span class="srow-hint">Port AppDeck serves on (1024–65535, default 9090). Companion apps discover it automatically; restart AppDeck to apply.</span></span>
             <div style="display:flex;gap:6px;align-items:center">
               <input id="setting-port" class="modal-input" type="number" min="1024" max="65535" placeholder="9090" style="width:90px;text-align:center">
-              <button class="btn ghost" id="setting-port-save" type="button">Save</button>
+              <button class="btn-ghost" id="setting-port-save" type="button">Save</button>
             </div>
           </div>
           <button id="btn-firewall" class="srow" style="display:none" title="One-time admin prompt that stops the per-app Windows Firewall Allow/Cancel popups">
@@ -561,7 +588,7 @@
           <label>Custom accent color
             <span style="display:flex;gap:8px;align-items:center;margin-top:6px">
               <input type="color" id="accent-pick" value="#6d8dff" aria-label="Accent color" style="width:52px;height:32px;padding:0;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer">
-              <button class="btn ghost" id="accent-reset">Reset</button>
+              <button class="btn-ghost" id="accent-reset">Reset</button>
             </span>
           </label>
           <p class="muted">Saved in this browser; overrides the active pack.</p>
@@ -573,12 +600,12 @@
           <label>From a git repository (a repo or folder containing <code>theme.css</code>)
             <input id="theme-git" class="modal-input" placeholder="https://github.com/user/my-theme  ·  …/tree/main/MyTheme">
           </label>
-          <button class="btn ghost" id="theme-git-go">Clone &amp; import</button>
+          <button class="btn-ghost" id="theme-git-go">Clone &amp; import</button>
           <div id="theme-drop" class="dropzone">Drop a theme zip here — or
-            <button class="btn ghost" id="theme-choose">choose a file…</button>
+            <button class="btn-ghost" id="theme-choose">choose a file…</button>
             <div id="theme-filename" class="muted"></div>
           </div>
-          <button class="btn ghost" id="theme-zip-go" disabled>Import zip</button>
+          <button class="btn-ghost" id="theme-zip-go" disabled>Import zip</button>
           <p class="muted" id="theme-note" style="display:none"></p>
         </div>
       </div>
@@ -590,46 +617,53 @@
   <div class="modal small">
     <div class="modal-head"><span class="mh"><span data-ic="images"></span>Backgrounds</span><button class="x page-close-btn" id="background-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">Folder with <code>background.css</code> in <code>backgrounds/</code>. Previews live — <b>Apply</b> saves, <b>Cancel</b> reverts.</p>
-      <label>Background
-        <select id="background-pick" class="modal-input" style="width:100%" aria-label="Dashboard background"></select>
-      </label>
-      <div id="background-pack-list" style="margin-top:10px">loading…</div>
-      <hr>
-      <label>Custom gradient — overrides the pack's colors when both ends are set
-        <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input type="color" id="background-c1" class="modal-input bg-color" value="#2a1660" aria-label="Gradient start color">
-          <span aria-hidden="true">→</span>
-          <input type="color" id="background-c2" class="modal-input bg-color" value="#a12d64" aria-label="Gradient end color">
-          <button class="btn ghost" id="background-colors-off" style="display:none" title="Drop the custom colors and use the pack's own">Use pack colors</button>
-        </span>
-      </label>
-      <label>Brightness — <b id="bg-br-val">100%</b> <span class="muted" id="bg-br-mode">(dark mode)</span>
-        <input type="range" id="bg-br" class="bg-range" min="20" max="100" step="5" value="100">
-      </label>
-      <label>Backdrop opacity — <b id="bg-op-val">100%</b>
-        <input type="range" id="bg-op" class="bg-range" min="20" max="100" step="5" value="100">
-      </label>
-      <label id="bg-tr-row">Window transparency — <b id="bg-tr-val">0%</b> <span class="muted" id="bg-tr-hint"></span>
-        <input type="range" id="bg-tr" class="bg-range" min="0" max="60" step="5" value="0">
-      </label>
-      <div class="preview-bar">
-        <button class="btn-primary" id="background-apply" disabled title="Save the previewed backdrop and knobs"><span data-ic="check"></span> Apply</button>
-        <button class="btn-ghost" id="background-cancel" disabled title="Back to the applied background"><span data-ic="close"></span> Cancel</button>
-        <span class="muted" id="background-preview-hint" style="display:none">previewing — nothing changes until Apply</span>
+      <div class="sgroup">
+        <div class="sgroup-title">Background pack</div>
+        <div class="scard pad">
+          <p class="muted">Folder with <code>background.css</code> in <code>backgrounds/</code>. Previews live — <b>Apply</b> saves, <b>Cancel</b> reverts.</p>
+          <label>Background
+            <select id="background-pick" class="modal-input" style="width:100%" aria-label="Dashboard background"></select>
+          </label>
+          <div id="background-pack-list" style="margin-top:4px">loading…</div>
+          <label>Custom gradient — overrides the pack's colors when both ends are set
+            <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input type="color" id="background-c1" class="modal-input bg-color" value="#2a1660" aria-label="Gradient start color">
+              <span aria-hidden="true">→</span>
+              <input type="color" id="background-c2" class="modal-input bg-color" value="#a12d64" aria-label="Gradient end color">
+              <button class="btn-ghost" id="background-colors-off" style="display:none" title="Drop the custom colors and use the pack's own">Use pack colors</button>
+            </span>
+          </label>
+          <label>Brightness — <b id="bg-br-val">100%</b> <span class="muted" id="bg-br-mode">(dark mode)</span>
+            <input type="range" id="bg-br" class="bg-range" min="20" max="100" step="5" value="100">
+          </label>
+          <label>Backdrop opacity — <b id="bg-op-val">100%</b>
+            <input type="range" id="bg-op" class="bg-range" min="20" max="100" step="5" value="100">
+          </label>
+          <label id="bg-tr-row">Window transparency — <b id="bg-tr-val">0%</b> <span class="muted" id="bg-tr-hint"></span>
+            <input type="range" id="bg-tr" class="bg-range" min="0" max="60" step="5" value="0">
+          </label>
+          <div class="preview-bar">
+            <button class="btn-primary" id="background-apply" disabled title="Save the previewed backdrop and knobs"><span data-ic="check"></span> Apply</button>
+            <button class="btn-ghost" id="background-cancel" disabled title="Back to the applied background"><span data-ic="close"></span> Cancel</button>
+            <span class="muted" id="background-preview-hint" style="display:none">previewing — nothing changes until Apply</span>
+          </div>
+        </div>
       </div>
-      <hr>
-      <label>…or import from a git repository (a repo or folder containing <code>background.css</code>)
-        <input id="background-git" class="modal-input" placeholder="https://github.com/user/my-background  ·  …/tree/main/MyBackground">
-      </label>
-      <button class="btn ghost" id="background-git-go">Clone &amp; import</button>
-      <hr>
-      <div id="background-drop" class="dropzone">Drop a background zip here — or
-        <button class="btn ghost" id="background-choose">choose a file…</button>
-        <div id="background-filename" class="muted"></div>
+      <div class="sgroup">
+        <div class="sgroup-title">Import a pack</div>
+        <div class="scard pad">
+          <label>From a git repository (a repo or folder containing <code>background.css</code>)
+            <input id="background-git" class="modal-input" placeholder="https://github.com/user/my-background  ·  …/tree/main/MyBackground">
+          </label>
+          <button class="btn-ghost" id="background-git-go">Clone &amp; import</button>
+          <div id="background-drop" class="dropzone">Drop a background zip here — or
+            <button class="btn-ghost" id="background-choose">choose a file…</button>
+            <div id="background-filename" class="muted"></div>
+          </div>
+          <button class="btn-ghost" id="background-zip-go" disabled>Import zip</button>
+          <p class="muted" id="background-note" style="display:none"></p>
+        </div>
       </div>
-      <button class="btn ghost" id="background-zip-go" disabled>Import zip</button>
-      <p class="muted" id="background-note" style="display:none"></p>
     </div>
   </div>
 </div>
@@ -638,30 +672,42 @@
   <div class="modal small">
     <div class="modal-head"><span class="mh"><span data-ic="puzzle"></span>Icon packs</span><button class="x page-close-btn" id="iconpack-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">Click a pack to preview live, then <b>Apply</b>. <b>Original</b> restores the backed-up icons.</p>
-      <div id="iconpack-list">loading…</div>
-      <div class="preview-bar">
-        <button class="btn-primary" id="iconpack-apply" disabled title="Copy the previewed pack's icons onto the apps"><span data-ic="check"></span> Apply <span id="iconpack-apply-name"></span></button>
-        <button class="btn-ghost" id="iconpack-original" title="Restore every app's original icon"><span data-ic="retry"></span> Original</button>
-        <span class="muted" id="iconpack-preview-hint" style="display:none">previewing — nothing changes until Apply</span>
+      <div class="sgroup">
+        <div class="sgroup-title">Icon packs</div>
+        <div class="scard pad">
+          <p class="muted">Click a pack to preview live, then <b>Apply</b>. <b>Original</b> restores the backed-up icons.</p>
+          <div id="iconpack-list">loading…</div>
+          <div class="preview-bar">
+            <button class="btn-primary" id="iconpack-apply" disabled title="Copy the previewed pack's icons onto the apps"><span data-ic="check"></span> Apply <span id="iconpack-apply-name"></span></button>
+            <button class="btn-ghost" id="iconpack-original" title="Restore every app's original icon"><span data-ic="retry"></span> Original</button>
+            <span class="muted" id="iconpack-preview-hint" style="display:none">previewing — nothing changes until Apply</span>
+          </div>
+        </div>
       </div>
-      <hr>
-      <label>Single app — restyle just this one
-        <select id="iconpack-app" class="modal-input" style="width:100%" aria-label="App to restyle"></select>
-      </label>
-      <div id="iconpack-variants" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;align-items:center"></div>
-      <hr>
-      <label>…or import from a git repository (a repo or folder of <code>&lt;app-id&gt;.png</code> icons)
-        <input id="iconpack-git" class="modal-input" placeholder="https://github.com/user/my-icons  ·  …/tree/main/icons">
-      </label>
-      <button class="btn ghost" id="iconpack-git-go">Clone &amp; import</button>
-      <hr>
-      <div id="iconpack-drop" class="dropzone">Drop an icon pack zip here — or
-        <button class="btn ghost" id="iconpack-choose">choose a file…</button>
-        <div id="iconpack-filename" class="muted"></div>
+      <div class="sgroup">
+        <div class="sgroup-title">Single app</div>
+        <div class="scard pad">
+          <label>Restyle just this one
+            <select id="iconpack-app" class="modal-input" style="width:100%" aria-label="App to restyle"></select>
+          </label>
+          <div id="iconpack-variants" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"></div>
+        </div>
       </div>
-      <button class="btn ghost" id="iconpack-zip-go" disabled>Import zip</button>
-      <p class="muted" id="iconpack-note" style="display:none"></p>
+      <div class="sgroup">
+        <div class="sgroup-title">Import a pack</div>
+        <div class="scard pad">
+          <label>From a git repository (a repo or folder of <code>&lt;app-id&gt;.png</code> icons)
+            <input id="iconpack-git" class="modal-input" placeholder="https://github.com/user/my-icons  ·  …/tree/main/icons">
+          </label>
+          <button class="btn-ghost" id="iconpack-git-go">Clone &amp; import</button>
+          <div id="iconpack-drop" class="dropzone">Drop an icon pack zip here — or
+            <button class="btn-ghost" id="iconpack-choose">choose a file…</button>
+            <div id="iconpack-filename" class="muted"></div>
+          </div>
+          <button class="btn-ghost" id="iconpack-zip-go" disabled>Import zip</button>
+          <p class="muted" id="iconpack-note" style="display:none"></p>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -670,28 +716,51 @@
   <div class="modal small">
     <div class="modal-head"><span class="mh"><span data-ic="shield"></span>App security</span><button class="x page-close-btn" id="security-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">Every import is scanned <b>before anything is written</b>: built-in heuristics always run; ClamAV and VirusTotal add signature detection when available. A critical finding pauses the import — you choose <b>Install anyway</b> or <b>Cancel</b>. Flagged apps ask again before they start.</p>
-      <div id="security-engines">loading…</div>
-      <hr>
-      <div class="preview-bar" style="margin-bottom:6px">
-        <button class="btn-primary" id="security-selftest-go">Run self-test</button>
-        <span class="muted" id="security-selftest-result" style="font-weight:600"></span>
-      </div>
-      <div id="security-selftest-cases" style="max-height:220px;overflow:auto;flex-shrink:0"></div>
-      <hr>
-      <div class="sec-vt-block" style="display:flex;flex-direction:column;gap:8px;margin:4px 0">
-        <label for="security-vtkey" style="font-size:13px">VirusTotal API key <span class="muted">(free tier — hash lookups only, files never leave this machine)</span></label>
-        <div style="display:flex;gap:8px;align-items:center">
-          <input id="security-vtkey" class="modal-input" type="password" style="flex:1;text-align:left" placeholder="paste the key — empty disables lookups">
-          <button class="btn ghost" id="security-vtkey-save" style="flex:0 0 auto;width:auto">Save key</button>
+      <div class="sgroup">
+        <div class="sgroup-title">Scan engines &amp; self-test</div>
+        <div class="scard pad">
+          <p class="muted">Every import is scanned <b>before anything is written</b>: built-in heuristics always run; ClamAV and VirusTotal add signature detection when available. A critical finding pauses the import — you choose <b>Install anyway</b> or <b>Cancel</b>. Flagged apps ask again before they start.</p>
+          <div id="security-engines">loading…</div>
+          <div class="preview-bar">
+            <button class="btn-primary" id="security-selftest-go">Run self-test</button>
+            <span class="muted" id="security-selftest-result" style="font-weight:600"></span>
+          </div>
+          <div id="security-selftest-cases" style="max-height:220px;overflow:auto;flex-shrink:0"></div>
         </div>
       </div>
-      <hr>
-      <div class="preview-bar" style="margin-bottom:6px">
-        <button class="btn-primary" id="security-scanall-go">Scan all apps</button>
-        <span class="muted" id="security-scanall-status"></span>
+      <div class="sgroup">
+        <div class="sgroup-title">VirusTotal</div>
+        <div class="scard pad">
+          <label for="security-vtkey">VirusTotal API key <span class="muted">(free tier — hash lookups only, files never leave this machine)</span></label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="security-vtkey" class="modal-input" type="password" style="flex:1;text-align:left" placeholder="paste the key — empty disables lookups">
+            <button class="btn-ghost" id="security-vtkey-save" style="flex:0 0 auto;width:auto">Save key</button>
+          </div>
+        </div>
       </div>
-      <div id="security-results" style="flex:1 1 0;min-height:180px;max-height:340px;overflow:auto"></div>
+      <div class="sgroup">
+        <div class="sgroup-title">Installed apps</div>
+        <div class="scard pad">
+          <div class="preview-bar">
+            <button class="btn-primary" id="security-scanall-go">Scan all apps</button>
+            <span class="muted" id="security-scanall-status"></span>
+          </div>
+          <div id="security-results" style="flex:1 1 0;min-height:180px;max-height:340px;overflow:auto"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="confirm-overlay">
+  <div class="modal small">
+    <div class="modal-head"><span class="mh"><span data-ic="warning"></span><span id="confirm-title">Confirm</span></span><button class="x" id="confirm-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
+    <div class="modal-body">
+      <p id="confirm-msg"></p>
+      <div class="preview-bar" style="justify-content:flex-end">
+        <button class="btn-ghost" id="confirm-cancel">Cancel</button>
+        <button class="btn-primary" id="confirm-ok">Continue</button>
+      </div>
     </div>
   </div>
 </div>
@@ -722,7 +791,7 @@
       <div class="preview-bar">
         <a id="whatsnew-link" target="_blank" rel="noopener" hidden>Release notes on GitHub</a>
         <span class="grow"></span>
-        <button class="btn primary" id="whatsnew-update" hidden></button>
+        <button class="btn-primary" id="whatsnew-update" hidden></button>
       </div>
     </div>
   </div>
@@ -741,15 +810,15 @@
     <div class="modal-body">
       <p class="muted" id="update-current">Running version: …</p>
       <div class="update-channels">
-        <button class="btn ghost" id="update-ch-github"><span data-ic="arrowDown"></span> From GitHub</button>
-        <button class="btn ghost" id="update-ch-local"><span data-ic="folder"></span> From this computer</button>
+        <button class="btn btn-ghost" id="update-ch-github"><span data-ic="arrowDown"></span> From GitHub</button>
+        <button class="btn btn-ghost" id="update-ch-local"><span data-ic="folder"></span> From this computer</button>
       </div>
-      <div id="update-github-pane">
+      <div id="update-github-pane" class="scard pad">
         <p class="muted">Checks <code>4ppd3ck/Appdeck</code> releases for this platform (uses <code>gh</code> or <code>GITHUB_TOKEN</code> if set). Pick any tag to install or downgrade.</p>
-        <button class="btn ghost" id="update-check"><span data-ic="search"></span> Check for updates</button>
+        <button class="btn-ghost" id="update-check"><span data-ic="search"></span> Check for updates</button>
         <div id="update-gh-box" style="display:none">
           <div class="muted" id="update-gh-info" style="margin:8px 0"></div>
-          <input type="text" id="update-tag" list="update-tags" placeholder="release tag — pick or type (e.g. v1.2.3)">
+          <input type="text" id="update-tag" class="modal-input" list="update-tags" placeholder="release tag — pick or type (e.g. v1.2.3)">
           <datalist id="update-tags"></datalist>
           <label style="display:block;margin:8px 0">Give up after this many minutes of downloading
             <select id="update-stall" class="modal-input">
@@ -759,30 +828,32 @@
               <option value="0">no limit</option>
             </select>
           </label>
-          <button class="btn ghost" id="update-tag-fetch">Load this tag</button>
-          <button class="btn primary" id="update-gh-install" disabled>Download &amp; install</button>
+          <div class="preview-bar">
+            <button class="btn-ghost" id="update-tag-fetch">Load this tag</button>
+            <button class="btn-primary" id="update-gh-install" disabled>Download &amp; install</button>
+          </div>
         </div>
       </div>
-      <div id="update-local-pane" style="display:none">
+      <div id="update-local-pane" class="scard pad" style="display:none">
         <p class="muted">Install from a local launcher zip; restart AppDeck afterwards.</p>
         <div id="update-drop" class="dropzone">…or drop the launcher zip here —
-          <button class="btn ghost" id="update-choose">choose a file…</button>
+          <button class="btn-ghost" id="update-choose">choose a file…</button>
           <div id="update-filename" class="muted"></div>
         </div>
-        <button class="btn primary" id="update-go" disabled>Update launcher (upload)</button>
+        <button class="btn-primary" id="update-go" disabled>Update launcher (upload)</button>
       </div>
       <p class="muted update-safety-note">Packages are validated and staged before replacing the running binary.</p>
       <div id="update-progress" class="update-progress" role="status" aria-live="polite" hidden>
         <div class="update-progress-track" aria-hidden="true"><span></span></div>
         <span id="update-progress-text"></span>
-        <button class="btn ghost" id="update-cancel" type="button" hidden>Cancel staged update</button>
+        <button class="btn-ghost" id="update-cancel" type="button" hidden>Cancel staged update</button>
       </div>
-      <div id="rebuild-box" style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(128,128,128,.25)">
+      <div id="rebuild-box" class="scard pad" style="margin-top:4px">
         <p class="muted">Deck lost apps after an update? Rebuild it from the installed app folders —
           generates the missing <code>app.json</code> files. Optionally import app folders from a
           source path (dev tree recovery; a normal install never needs it).</p>
-        <input type="text" id="rebuild-path" placeholder="optional: folder whose app folders to import">
-        <button class="btn ghost" id="rebuild-go"><span data-ic="puzzle"></span> Rebuild deck</button>
+        <input type="text" id="rebuild-path" class="modal-input" placeholder="optional: folder whose app folders to import">
+        <button class="btn-ghost" id="rebuild-go"><span data-ic="puzzle"></span> Rebuild deck</button>
         <div id="rebuild-note" class="muted" style="display:none;white-space:pre-wrap"></div>
       </div>
       <div id="update-note" class="muted" style="display:none"></div>
@@ -797,7 +868,7 @@
       <p class="muted">AppDeck keeps the whole app store in one data directory, and it can be moved to another drive/volume safely.</p>
       <div id="storage-status" class="muted" style="font-family:ui-monospace,monospace;white-space:pre-wrap;word-break:break-word"></div>
       <div id="storage-warning" class="muted" style="display:none;color:var(--amber, #f4c95d)"></div>
-      <button class="btn primary" id="storage-move">Move…</button>
+      <button class="btn-primary" id="storage-move">Move…</button>
       <div id="storage-note" class="muted" style="display:none"></div>
     </div>
   </div>
@@ -807,8 +878,13 @@
   <div class="modal">
     <div class="modal-head"><span class="mh"><span data-ic="programs"></span>Prerequisites</span><button class="x page-close-btn" id="prereq-close" aria-label="Close"><span data-ic="close" data-ics="14"></span></button></div>
     <div class="modal-body">
-      <p class="muted">Toolchains and services the deck's apps may need. Install to the default location or a folder you pick — or, if it is already installed elsewhere, register its path and the launcher will use it first.</p>
-      <div id="prereq-list">loading…</div>
+      <div class="sgroup">
+        <div class="sgroup-title">Toolchains &amp; services</div>
+        <div class="scard pad">
+          <p class="muted">Toolchains and services the deck's apps may need. Install to the default location or a folder you pick — or, if it is already installed elsewhere, register its path and the launcher will use it first.</p>
+          <div id="prereq-list">loading…</div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -875,7 +951,7 @@
   <div class="dock-head">
     <span class="spinner" id="import-dock-spin"></span>
     <span id="import-dock-title" style="flex:1">Installing…</span>
-    <button class="btn ghost" id="import-dock-close" title="Hide the progress view (the import keeps running)" aria-label="Hide"><span data-ic="close"></span></button>
+    <button class="btn-ghost" id="import-dock-close" title="Hide the progress view (the import keeps running)" aria-label="Hide"><span data-ic="close"></span></button>
   </div>
   <div class="dock-log" id="import-dock-log"></div>
   <div id="import-dock-security" hidden style="border-top:1px solid var(--border);padding:10px 12px">
@@ -886,14 +962,14 @@
       <button class="btn-ghost" id="import-dock-discard" title="Drop the payload — nothing was installed">Cancel</button>
     </div>
   </div>
-  <div class="dock-foot" id="import-dock-foot"><span id="import-dock-status"></span><button class="btn ghost dock-cancel" id="import-dock-cancel" hidden title="Abort this import — a running git clone or download is killed at once, later steps bail out"><span data-ic="stop"></span> Cancel</button></div>
+  <div class="dock-foot" id="import-dock-foot"><span id="import-dock-status"></span><button class="btn-ghost dock-cancel" id="import-dock-cancel" hidden title="Abort this import — a running git clone or download is killed at once, later steps bail out"><span data-ic="stop"></span> Cancel</button></div>
 </div>
 <div id="dl-stack" hidden></div>
 <div class="drag-hint" id="drag-hint" hidden></div>
 <div id="update-pending" hidden>
   <span id="update-pending-text">Update installed — restart AppDeck to run the new version</span>
-  <button class="btn ghost" id="update-pending-go"><span data-ic="power"></span> Restart now</button>
-  <button class="btn ghost" id="update-pending-later" title="Hide the reminder — it returns on the next dashboard load">Later</button>
+  <button class="btn-ghost" id="update-pending-go"><span data-ic="power"></span> Restart now</button>
+  <button class="btn-ghost" id="update-pending-later" title="Hide the reminder — it returns on the next dashboard load">Later</button>
 </div>
 
 <script src="/dashboard.js"></script>
