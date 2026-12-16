@@ -1,6 +1,24 @@
+<div align="center">
+
+<img src="appdeck-icon.png" width="128" alt="AppDeck" />
+
 # AppDeck
 
-**One dashboard for every local app — start, stop, open, import, expose to the OS.**
+**One dashboard for every local app.**<br>
+Start, stop, open, import, and expose local apps to the OS from a single Go executable.
+
+[![Release](https://img.shields.io/github/v/release/4ppd3ck/Appdeck?label=release&color=6f42c1)](https://github.com/4ppd3ck/Appdeck/releases)
+[![Stars](https://img.shields.io/github/stars/4ppd3ck/Appdeck?style=flat&color=eab308)](https://github.com/4ppd3ck/Appdeck/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/4ppd3ck/Appdeck/total?label=downloads&color=0ea5e9)](https://github.com/4ppd3ck/Appdeck/releases)
+[![License](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
+[![OS](https://img.shields.io/badge/OS-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux%20%C2%B7%20FreeBSD-555555)](#supported-platforms)
+[![Arch](https://img.shields.io/badge/arch-amd64%20%C2%B7%20arm64%20%C2%B7%20386%20%C2%B7%20arm%20%C2%B7%20riscv64-555555)](#supported-platforms)
+
+[⬇️ **Download**](https://github.com/4ppd3ck/Appdeck/releases) · [🌐 **Website**](https://4ppd3ck.github.io/Appdeck/) · [📖 **Authoring**](AUTHORING.md) · [🛠️ **Guide**](GUIDE.md) · [🔒 **Security**](SECURITY.md) · [🚀 **Running it**](#running-it)
+
+</div>
+
+---
 
 AppDeck is a Go, stdlib-only launcher. Every app under `Apps/` gets a card on
 one dashboard: web apps open in a tab or window, desktop apps launch and track
@@ -56,6 +74,7 @@ page, all stored on your machine, nothing sent anywhere.
 ![network + files](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/files.png)
 ![privacy](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/privacy.png)
 ![blocked](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/blocked.png)
+![battery](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/battery.png)
 
 ### 🚔 wGrid
 
@@ -69,6 +88,7 @@ IP against the feed. wHawk labels or calms alerts on known endpoints, and
 wTower's Blocked panel can block a whole provider from the same tables.
 
 ![intel](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGrid/docs/screenshots/intel.png)
+![apps](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGrid/docs/screenshots/apps.png)
 
 ### 💧 wPurge
 
@@ -81,7 +101,8 @@ the Trash (never straight to deletion). Every session is journalled and
 restorable.
 
 ![home](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/home.png)
-![guardrails](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/guardrails.png)
+![traces](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/traces.png)
+![startup](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/startup.png)
 ![batch uninstall](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/batch-uninstall.png)
 
 ### 🔎 wLens
@@ -110,6 +131,9 @@ wGrid, its loopback-only partner.
 
 ![checks](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wHawk/docs/screenshots/checks.png)
 ![alerts](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wHawk/docs/screenshots/alerts.png)
+![ports](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wHawk/docs/screenshots/ports.png)
+![resources](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wHawk/docs/screenshots/resources.png)
+![settings](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wHawk/docs/screenshots/settings.png)
 
 ### 🔭 wGauge
 
@@ -123,6 +147,7 @@ Trash, never straight to deletion. Read-mostly by design, all local.
 
 ![sunburst](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGauge/docs/screenshots/sunburst.png)
 ![treemap](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGauge/docs/screenshots/treemap.png)
+![bars](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGauge/docs/screenshots/bars.png)
 
 ### 🔥 Token Report
 
@@ -135,6 +160,8 @@ those folders locally, rebuilds every session, and answers the questions your
 bill raises: which task, which project, which hours.
 
 ![dashboard](https://raw.githubusercontent.com/4ppd3ck/Apps/main/TokenReport/docs/screenshots/dashboard.png)
+![token mix](https://raw.githubusercontent.com/4ppd3ck/Apps/main/TokenReport/docs/screenshots/token-mix.png)
+![peak hours](https://raw.githubusercontent.com/4ppd3ck/Apps/main/TokenReport/docs/screenshots/peak-hours.png)
 
 ### 🛰️ Wi-Fi Guard
 
@@ -149,6 +176,15 @@ dashboard and this page updates itself.
 ![shared](https://raw.githubusercontent.com/4ppd3ck/Apps/main/WifiGuard/docs/screenshots/shared.png)
 
 ---
+
+## Supported platforms
+
+| OS | Architectures |
+| --- | --- |
+| Windows | `amd64`, `arm64`, `386` |
+| macOS | `arm64`, `amd64` |
+| Linux | `amd64`, `arm64`, `arm`, `riscv64` |
+| FreeBSD | `amd64` |
 
 ## Running it
 
