@@ -32,7 +32,7 @@
 #                                       an update banner for itself.
 #
 # Output in release/ (the build's line is part of every artifact name:
-# appdeck-aio-<os>-<arch>.zip / AppDeck-aio-<os>-<arch>.zip for --all-in-one,
+# AppDeck-aio-<os>-<arch>.zip for --all-in-one,
 # the same names without aio- for the default release. Releases before the
 # rename spelled the marker allinone; the launcher's update channel reads
 # both):
@@ -366,7 +366,7 @@ for target in $TARGETS; do
     pkgflavor=""
     [ "$ALL_IN_ONE" = "1" ] && pkgflavor="aio-"
     out="appdeck-$pkgflavor$os-$arch$exe"
-    pkgname="appdeck-$pkgflavor$os-$arch"
+    pkgname="AppDeck-$pkgflavor$os-$arch"
 
     echo "=== $os/$arch ==="
     BUILDDIR="$(mktemp -d)"
