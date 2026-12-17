@@ -217,7 +217,7 @@ func pkgInstallArgv(tool, manager, name string) []string {
 		argv = []string{tool, "install", "--exact", "--id", name,
 			"--silent", "--accept-source-agreements", "--accept-package-agreements"}
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && manager != "Homebrew" && manager != "winget" {
 		if _, err := exec.LookPath("pkexec"); err == nil {
 			return append([]string{"pkexec"}, argv...)
 		}

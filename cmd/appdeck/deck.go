@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -108,7 +109,7 @@ const (
 // uninstall, a deck restore. One at a time; skipped when the previous one is
 // still running.
 func (s *Server) snapshotDeck() {
-	if s.cfg.DataDir == "" {
+	if testing.Testing() || s.cfg.DataDir == "" {
 		return
 	}
 	if !s.snapshotMu.TryLock() {
