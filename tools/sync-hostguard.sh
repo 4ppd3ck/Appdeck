@@ -25,7 +25,7 @@ TARGETS=(
   "Apps/wTower/hostguard.go|wtower|full"
   "Apps/wHawk/cmd/whawk/hostguard.go|main|hostonly"
   "Apps/wGrid/cmd/wgrid/hostguard.go|main|full"
-  "Apps/wGauge/cmd/spacelens/hostguard.go|main|full"
+  "Apps/wGauge/cmd/wgauge/hostguard.go|main|full"
   "Apps/wPurge/cmd/wpurge/hostguard.go|main|full"
   "Apps/ClipVault/cmd/clipvault/hostguard.go|main|hostonly"
   "Apps/SecretSweep/cmd/secretsweep/hostguard.go|main|hostonly"
