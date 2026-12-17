@@ -117,6 +117,6 @@ logs, written when the import carries a job id — always true from the dashboar
 The all-in-one exe is a windowsgui build: no console. Boot output goes to `appdeck.log`.
 
 ### Dashboard reachable from the LAN
-The dashboard binds `0.0.0.0:9090` by default (`HOST` env to change). Windows Firewall asks
+The dashboard binds `127.0.0.1:9090` by default (switch on in ⚙ Deck tools ▸ Dashboard reachability, or set `HOST=0.0.0.0`). Windows Firewall asks
 once per exe; the rules live under the exe name in Windows Firewall. `LAUNCHER_DATA_DIR`
 redirects the data dir (useful for testing); `PORT` overrides the port.

@@ -46,7 +46,7 @@ EMB="$(pwd)/cmd/appdeck/embedded"
 mkdir -p "$OUT"
 # Sweep this tool's own artifacts from earlier runs so stale files cannot
 # ride along in the new SHA256SUMS.
-rm -rf "$OUT"/appdeck-* "$OUT"/AppDeck-* "$OUT"/SHA256SUMS  # -rf: backups of previously installed bundles are directories
+rm -rf "$OUT"/appdeck-* "$OUT"/AppDeck-* "$OUT"/SHA256SUMS "$OUT"/SHA256SUMS.sig  # -rf: backups of previously installed bundles are directories
 
 if ! command -v go >/dev/null 2>&1; then
     echo "error: Go toolchain (go 1.27+) is required" >&2
@@ -97,6 +97,24 @@ LDFLAGS="-s -w -X main.launcherVersion=$(date +%Y-%m-%d)"
 # reads the stamp back to recognize the build as that release.
 if [ -n "${RELEASE_TAG:-}" ]; then
   LDFLAGS="$LDFLAGS -X main.launcherRelease=$RELEASE_TAG"
+fi
+
+# Off-GitHub Ed25519 release signing: APPDECK_SIGNING_KEY_FILE (default
+# ~/.config/appdeck/release-signing.key) or APPDECK_SIGNING_KEY (hex/base64).
+SIGNING_KEY_ARG=""
+if [ -n "${APPDECK_SIGNING_KEY:-}" ]; then
+  SIGNING_KEY_ARG="-"
+elif [ -n "${APPDECK_SIGNING_KEY_FILE:-}" ] && [ -f "$APPDECK_SIGNING_KEY_FILE" ]; then
+  SIGNING_KEY_ARG="$APPDECK_SIGNING_KEY_FILE"
+elif [ -f "$HOME/.config/appdeck/release-signing.key" ]; then
+  SIGNING_KEY_ARG="$HOME/.config/appdeck/release-signing.key"
+fi
+if [ -n "$SIGNING_KEY_ARG" ]; then
+  RELEASE_PUBKEY=$(go run ./tools/release-sign pubkey "$SIGNING_KEY_ARG")
+  LDFLAGS="$LDFLAGS -X main.releaseSigningPubKey=$RELEASE_PUBKEY"
+  echo "signing: embedding public key $RELEASE_PUBKEY"
+else
+  echo "warning: no off-GitHub signing key found (generate one with: go run ./tools/release-sign keygen ~/.config/appdeck/release-signing.key)"
 fi
 
 # copy_assets <src-dir> <dest-dir> — runtime files only (html/css/js/data/…).
@@ -258,7 +276,8 @@ make_app_bundle() {
     # Folder-mode releases carry the dashboard + registry scaffold inside the
     # bundle (the launcher resolves its root from the exe's folder).
     if [ -n "$rtdir" ]; then
-        cp "$rtdir"/index.html "$rtdir"/dashboard.css "$rtdir"/dashboard.js "$rtdir"/apps.json "$app/Contents/MacOS/"
+        cp "$rtdir"/index.html "$rtdir"/dashboard.css "$rtdir"/apps.json "$app/Contents/MacOS/"
+        cp -r "$rtdir"/js "$app/Contents/MacOS/"
         mkdir -p "$app/Contents/MacOS/Apps"
     fi
     if [ -f cmd/appdeck/AppDeck.icns ]; then
@@ -303,7 +322,8 @@ make_linux_bundle() {
     chmod +x "$stage/appdeck"
     cp appdeck-icon.png "$stage/appdeck.png"
     if [ -n "$rtdir" ]; then
-        cp "$rtdir"/index.html "$rtdir"/dashboard.css "$rtdir"/dashboard.js "$rtdir"/apps.json "$stage/"
+        cp "$rtdir"/index.html "$rtdir"/dashboard.css "$rtdir"/apps.json "$stage/"
+        cp -r "$rtdir"/js "$stage/"
         mkdir -p "$stage/Apps"
     fi
     cat > "$stage/appdeck.desktop" <<'DESKTOP'
@@ -325,7 +345,7 @@ Log out and back in (or run \`update-desktop-database ~/.local/share/application
 and AppDeck appears in your applications menu with its icon.
 A Go toolchain is recommended: source apps rebuild on first start.
 TXT
-    archive "$stage" "$name" appdeck appdeck.png appdeck.desktop INSTALL.txt index.html dashboard.css dashboard.js apps.json Apps
+    archive "$stage" "$name" appdeck appdeck.png appdeck.desktop INSTALL.txt index.html dashboard.css js apps.json Apps
     rm -rf "$stage"
 }
 
@@ -441,7 +461,8 @@ for target in $TARGETS; do
     # missing"} on every page. All-in-one builds carry everything inside.
     if [ "$ALL_IN_ONE" != "1" ]; then
         RTDIR="$(mktemp -d)"
-        cp cmd/appdeck/index.html cmd/appdeck/dashboard.css cmd/appdeck/dashboard.js "$RTDIR/"
+        cp cmd/appdeck/index.html cmd/appdeck/dashboard.css "$RTDIR/"
+        cp -r cmd/appdeck/js "$RTDIR/"
         printf '{"launcher_port": 9090, "apps": []}\n' > "$RTDIR/apps.json"
         mkdir -p "$RTDIR/Apps"
         cp "$BIN" "$RTDIR/appdeck$exe"
@@ -475,5 +496,8 @@ if ! [ -s "$OUT/SHA256SUMS" ]; then
     ( cd "$OUT" && for f in appdeck-* AppDeck-*; do [ -f "$f" ] && shasum -a 256 "$f"; done ) > "$OUT/SHA256SUMS"
 fi
 cat "$OUT/SHA256SUMS"
+if [ -n "$SIGNING_KEY_ARG" ]; then
+  go run ./tools/release-sign sign "$SIGNING_KEY_ARG" "$OUT/SHA256SUMS"
+fi
 echo
 echo "done. Artifacts written to $OUT/"

@@ -243,7 +243,7 @@ func (s *Server) servePrivilegeToggle(w http.ResponseWriter, r *http.Request) {
 // their own ports stay reachable from the LAN either way. UpdateChannel picks
 // the ⬆ modal's default: "github" for end clients, "local" for dev testing.
 type launcherSettings struct {
-	DashboardLoopback bool `json:"dashboardLoopback"`
+	DashboardLoopback *bool `json:"dashboardLoopback,omitempty"`
 	// HideAppsInventory stops /api/apps from answering the network at all
 	// (the dashboard's app list is the deck's inventory). Cross-port deck
 	// tools like Wi-Fi Guard keep working on this machine; from the Wi-Fi
@@ -296,7 +296,6 @@ func normalizeUpdateChannel(ch string) string {
 }
 
 var (
-	settingsLoopback      atomic.Bool  // cached; read on every request
 	settingsHidden        atomic.Bool  // cached; /api/apps network visibility
 	settingsTrayIcon      atomic.Bool  // cached; the boot gate and live toggle read it
 	startWaitSecondsCache atomic.Int64 // cached; the start path reads it per launch
@@ -322,6 +321,20 @@ func (s *Server) launcherSettingsFile() string {
 	return filepath.Join(s.cfg.DataDir, "launcher.json")
 }
 
+// isNonLoopbackHost reports whether a configured bind host exposes the
+// listener beyond loopback (e.g. "0.0.0.0" from HOST=0.0.0.0).
+func isNonLoopbackHost(host string) bool {
+	h := strings.TrimSpace(host)
+	return h != "" && h != "127.0.0.1" && h != "localhost" && h != "::1"
+}
+
+func (s *Server) resolveLoopbackSetting(v *bool) bool {
+	if v != nil {
+		return *v
+	}
+	return !isNonLoopbackHost(s.cfg.Host)
+}
+
 func (s *Server) loadLauncherSettings() launcherSettings {
 	var out launcherSettings
 	if data, err := os.ReadFile(s.launcherSettingsFile()); err == nil {
@@ -331,7 +344,9 @@ func (s *Server) loadLauncherSettings() launcherSettings {
 		sanitizeLimitsDoc(data, &out)
 	}
 	out.UpdateChannel = normalizeUpdateChannel(out.UpdateChannel)
-	settingsLoopback.Store(out.DashboardLoopback)
+	loopback := s.resolveLoopbackSetting(out.DashboardLoopback)
+	out.DashboardLoopback = &loopback
+	s.loopbackOnly.Store(loopback)
 	settingsHidden.Store(out.HideAppsInventory)
 	settingsTrayIcon.Store(out.TrayIcon == nil || *out.TrayIcon)
 	resolveLimits(out.ImportBodyBytes, out.ImportExpandBytes, out.ImportHTMLBytes)
@@ -351,7 +366,7 @@ func (s *Server) saveLauncherSettings(in launcherSettings) {
 		_ = os.Chmod(tmp, 0o600)
 		_ = os.Rename(tmp, path)
 	}
-	settingsLoopback.Store(in.DashboardLoopback)
+	s.loopbackOnly.Store(s.resolveLoopbackSetting(in.DashboardLoopback))
 	settingsHidden.Store(in.HideAppsInventory)
 	settingsTrayIcon.Store(in.TrayIcon == nil || *in.TrayIcon)
 	resolveLimits(in.ImportBodyBytes, in.ImportExpandBytes, in.ImportHTMLBytes)
@@ -397,7 +412,7 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 	readBodyInto(r, &patch)
 	req := s.loadLauncherSettings()
 	if patch.DashboardLoopback != nil {
-		req.DashboardLoopback = *patch.DashboardLoopback
+		req.DashboardLoopback = patch.DashboardLoopback
 	}
 	if patch.HideAppsInventory != nil {
 		req.HideAppsInventory = *patch.HideAppsInventory
@@ -491,8 +506,10 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 			note = "app list visible on the Wi-Fi again"
 		}
 	case patch.DashboardLoopback != nil:
-		if req.DashboardLoopback {
+		if *req.DashboardLoopback {
 			note = "dashboard limited to this computer — shared apps stay reachable from the Wi-Fi"
+		} else if !isNonLoopbackHost(s.cfg.Host) {
+			note = "dashboard will be reachable from the Wi-Fi after restarting AppDeck"
 		} else {
 			note = "dashboard reachable from the Wi-Fi again"
 		}

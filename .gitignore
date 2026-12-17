@@ -1,6 +1,5 @@
 # Operating-system and editor noise
 .DS_Store
-*_test.go
 
 # Local app catalog: the repo ships an EMPTY skeleton (apps live in a
 # separate private repo). apps.json is tracked via a skip-worktree bit —

@@ -1,6 +1,6 @@
 // AppDeck — one page to start/stop/open every local web app.
 //
-// Go port of server.py (stdlib only). Serves the dashboard and a small JSON API:
+// Go port of server.py. Serves the dashboard and a small JSON API:
 //
 //	GET  /                  dashboard (index.html)
 //	GET  /api/apps          status of every app
@@ -97,13 +97,19 @@ func main() {
 		return
 	}
 	cfg := DefaultConfig()
-	if os.Getenv("PORT") == "" {
+	if os.Getenv("PORT") == "" || os.Getenv("HOST") == "" {
 		if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "launcher.json")); err == nil {
 			var ls struct {
-				DashboardPort *int `json:"dashboardPort"`
+				DashboardPort     *int  `json:"dashboardPort"`
+				DashboardLoopback *bool `json:"dashboardLoopback"`
 			}
-			if json.Unmarshal(raw, &ls) == nil && ls.DashboardPort != nil && *ls.DashboardPort >= 1024 && *ls.DashboardPort <= 65535 {
-				cfg.Port = *ls.DashboardPort
+			if json.Unmarshal(raw, &ls) == nil {
+				if os.Getenv("PORT") == "" && ls.DashboardPort != nil && *ls.DashboardPort >= 1024 && *ls.DashboardPort <= 65535 {
+					cfg.Port = *ls.DashboardPort
+				}
+				if os.Getenv("HOST") == "" && ls.DashboardLoopback != nil && !*ls.DashboardLoopback {
+					cfg.Host = "0.0.0.0"
+				}
 			}
 		}
 	}
@@ -306,7 +312,9 @@ func main() {
 					MinVersion:     tls.VersionTLS12,
 				}, ReadHeaderTimeout: rh, ReadTimeout: rd, WriteTimeout: wr, IdleTimeout: idle}
 				go func() { serveErr <- tlsSrv.ServeTLS(tlsLn, "", "") }()
-				fmt.Printf("  🔒 https (Wi-Fi): https://127.0.0.1:%d — browsers ask to trust the certificate once\n", cfg.TLSPort)
+				if cfg.Host != "127.0.0.1" {
+					fmt.Printf("  🔒 https (Wi-Fi): https://127.0.0.1:%d — browsers ask to trust the certificate once\n", cfg.TLSPort)
+				}
 			}
 		}
 	}

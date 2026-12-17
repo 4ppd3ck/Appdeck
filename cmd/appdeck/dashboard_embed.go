@@ -10,7 +10,7 @@ import (
 // standalone assets beside index.html; the embedded fallback keeps the page
 // available when the launcher is moved without its web files.
 //
-//go:embed index.html dashboard.css dashboard.js
+//go:embed index.html dashboard.css js/*.js
 var dashboardSources embed.FS
 
 var dashboardHTML = buildDashboardFallback()

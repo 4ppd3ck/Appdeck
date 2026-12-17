@@ -1,26 +1,8 @@
-<div align="center">
-
-<img src="appdeck-icon.png" width="128" alt="AppDeck" />
-
 # AppDeck
 
-**One dashboard for every local app.**<br>
-Start, stop, open, import, and expose local apps to the OS from a single Go executable.
+**One dashboard for every local app — start, stop, open, import, expose to the OS.**
 
-[![Release](https://img.shields.io/github/v/release/4ppd3ck/Appdeck?label=release&color=6f42c1)](https://github.com/4ppd3ck/Appdeck/releases)
-[![Stars](https://img.shields.io/github/stars/4ppd3ck/Appdeck?style=flat&color=eab308)](https://github.com/4ppd3ck/Appdeck/stargazers)
-[![Downloads](https://img.shields.io/github/downloads/4ppd3ck/Appdeck/total?label=downloads&color=0ea5e9)](https://github.com/4ppd3ck/Appdeck/releases)
-[![License](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
-[![OS](https://img.shields.io/badge/OS-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux%20%C2%B7%20FreeBSD-555555)](#supported-platforms)
-[![Arch](https://img.shields.io/badge/arch-amd64%20%C2%B7%20arm64%20%C2%B7%20386%20%C2%B7%20arm%20%C2%B7%20riscv64-555555)](#supported-platforms)
-
-[⬇️ **Download**](https://github.com/4ppd3ck/Appdeck/releases) · [🌐 **Website**](https://4ppd3ck.github.io/Appdeck/) · [▶ **Watch the demo**](https://github.com/4ppd3ck/Apps/blob/main/demo-reel.mp4) · [📦 **Shipped Apps**](APPS.md) · [📖 **Authoring**](AUTHORING.md) · [🛠️ **Guide**](GUIDE.md) · [🔒 **Security**](SECURITY.md) · [🚀 **Running it**](#running-it)
-
-</div>
-
----
-
-AppDeck is a Go, stdlib-only launcher. Every app under `Apps/` gets a card on
+AppDeck is a Go launcher. Every app under `Apps/` gets a card on
 one dashboard: web apps open in a tab or window, desktop apps launch and track
 their process, and everything stays on this machine unless you explicitly flip
 an app to Wi-Fi sharing. In its release form it is a **single executable**
@@ -29,8 +11,6 @@ cleanly when that window closes.
 
 ![select mode](docs/screenshots/select-mode.png)
 ![batch uninstall](docs/screenshots/batch-modal.png)
-
-> ▶ **[Watch the demo reel](https://github.com/4ppd3ck/Apps/blob/main/demo-reel.mp4)** ([raw MP4](https://raw.githubusercontent.com/4ppd3ck/Apps/main/demo-reel.mp4))
 
 ## What the launcher does
 
@@ -61,46 +41,114 @@ per-language folder skeletons: **[GUIDE.md](GUIDE.md)**.
 
 ---
 
-## Card actions
+## The apps
 
-Every app card has a row of quick action buttons (showing the stopped state on top and the running state below):
+### 🛡️ wTower
 
-| Button | Stopped | Running | Action |
-| --- | --- | --- | --- |
-| **Start / Stop** | 🚀 Blue rocket | ⏹️ Red square | Starts or stops the app process. |
-| **Expose to OS** | 🔗 Gray link | 🔗✓ Green link | Creates or removes an OS shortcut (`/Applications` symlink on macOS, Start-menu pin on Windows, `.desktop` entry on Linux). |
-| **Elevated privileges** | 🛡️ Gray shield | 🛡️ Amber shield | Toggles launching the app with elevated privileges (`sudo` / Administrator). |
-| **Open / Show** | — *(or on-demand)* | ↗️ Purple open | Opens a web app in a tab/window, or brings a desktop app window to the front. |
-| **Uninstall** | 🗑️ Red trash | 🗑️ Red trash | Uninstalls the app from the deck and removes any OS shortcut. |
-| **More** | `···` | `···` | Opens the card menu: **App details**, **Logs**, **Restart**, **Open terminal** (CLI apps), **Share on Wi-Fi / Keep on this computer**, **Lifecycle policy**, **Storage location**, **Open data folder**, **Start on another port**, and **Update from origin**. |
+**See what your computer is really doing — and cut off anything you don't like.**
+
+A live dashboard for your Mac, Windows PC or Linux box that answers three
+questions in real time: *who is using my camera and mic?*, *which apps are
+talking to the internet (and where)?*, and *how do I block them?* — all on one
+page, all stored on your machine, nothing sent anywhere.
+
+![dashboard](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/dashboard.png)
+![network + files](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/files.png)
+![privacy](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/privacy.png)
+![blocked](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wTower/docs/screenshots/blocked.png)
+
+### 🚔 wGrid
+
+**The known-IP intel feed: the published network ranges of well-known
+providers — Google, Cloudflare, Apple, GitHub — for wHawk's checks and
+wTower's country blocks.**
+
+One small loopback server: it fetches each provider's official IP list,
+publishes them as CIDR tables over `/api/networks`, and lets you look up any
+IP against the feed. wHawk labels or calms alerts on known endpoints, and
+wTower's Blocked panel can block a whole provider from the same tables.
+
+![intel](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGrid/docs/screenshots/intel.png)
+
+### 💧 wPurge
+
+**The kettle-cleaner for your computer: buildup report, app uninstaller and
+startup manager — and nothing is ever touched without your confirmation.**
+
+Caches, logs, crash reports, leftover app traces, things that sneak into login
+items… wPurge finds the scale, shows you exactly what it is, and moves it to
+the Trash (never straight to deletion). Every session is journalled and
+restorable.
+
+![home](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/home.png)
+![guardrails](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/guardrails.png)
+![batch uninstall](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wPurge/docs/screenshots/batch-uninstall.png)
+
+### 🔎 wLens
+
+**Search GitHub for *apps*, not code — find a tool, see its real download
+counts, grab the installer, run it.**
+
+GitHub search finds repositories; wLens finds *runnable software*: it scans
+releases for actual installers and artifacts (exe, dmg, apk, deb…), counts
+real downloads from release data, filters by OS and maintenance, and downloads
+what you pick — installing straight into the deck through AppDeck's import.
+
+![search](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wLens/docs/screenshots/search.png)
+![results](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wLens/docs/screenshots/results.png)
+
+### 🚨 wHawk
+
+**A host-compromise watchdog — RATs, MITM, rogue IPs, zombie processes,
+keyloggers, exfiltration: checked every 15 seconds, alerted the moment they
+appear.**
+
+wHawk never talks to the internet. It watches *your own machine* —
+processes, network listeners, ARP/DNS state, persistence locations, the
+firewall — and enriches network findings with provider intelligence from
+wGrid, its loopback-only partner.
+
+![checks](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wHawk/docs/screenshots/checks.png)
+![alerts](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wHawk/docs/screenshots/alerts.png)
+
+### 🔭 wGauge
+
+**What's eating your disk? Scan any folder or volume and see it — sunburst,
+treemap or bars — then drill in, reveal, and trash the hogs.**
+
+A DaisyDisk-style explorer with a concurrent Go scanner underneath:
+multi-root scans, top-K biggest files ranked instantly, click-to-zoom
+navigation, and a deletion story you can trust — everything goes to the OS
+Trash, never straight to deletion. Read-mostly by design, all local.
+
+![sunburst](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGauge/docs/screenshots/sunburst.png)
+![treemap](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wGauge/docs/screenshots/treemap.png)
+
+### 🔥 Token Report
+
+**Which task burned the most tokens? — a local dashboard over your AI
+agents' logs: cost estimates, token mix, peak hours, per-project totals.
+Zero AI calls; everything is read from disk.**
+
+Agents like Claude Code write structured session logs. Token Report scans
+those folders locally, rebuilds every session, and answers the questions your
+bill raises: which task, which project, which hours.
+
+![dashboard](https://raw.githubusercontent.com/4ppd3ck/Apps/main/TokenReport/docs/screenshots/dashboard.png)
+
+### 🛰️ Wi-Fi Guard
+
+**What this deck shares with your Wi-Fi, at a glance — and what it
+deliberately keeps local-only.**
+
+One tiny page, live: it reads the launcher's app list every 5 seconds and
+splits your apps into *shared on Wi-Fi* (reachable from other devices) vs.
+*local-only* (hidden from the network by design). Flip sharing from the
+dashboard and this page updates itself.
+
+![shared](https://raw.githubusercontent.com/4ppd3ck/Apps/main/WifiGuard/docs/screenshots/shared.png)
 
 ---
-
-## Shipped Apps
-
-AppDeck ships with 8 local apps in **[APPS.md](APPS.md)** (full descriptions and screenshots):
-
-| App | Purpose |
-| --- | --- |
-| 🛡️ **[wTower](APPS.md#-wtower)** | Live system monitor for camera/mic usage, outbound connections, and blocking |
-| 🚔 **[wGrid](APPS.md#-wgrid)** | Loopback CIDR intel feed for known providers (Google, Cloudflare, Apple, GitHub) |
-| 💧 **[wPurge](APPS.md#-wpurge)** | Disk buildup report, app uninstaller, and startup manager (moves to Trash) |
-| 🔎 **[wLens](APPS.md#-wlens)** | GitHub release & installer search with real download counts and one-click import |
-| 🚨 **[wHawk](APPS.md#-whawk)** | Local host-compromise watchdog (listeners, ARP/DNS, persistence, firewall) |
-| 🔭 **[wGauge](APPS.md#-wgauge)** | Concurrent disk usage explorer (sunburst, treemap, bars) |
-| 🔥 **[Token Report](APPS.md#-token-report)** | Local dashboard over AI agent session logs, token mix, and cost estimates |
-| 🛰️ **[Wi-Fi Guard](APPS.md#-wi-fi-guard)** | Live view of which apps are shared on Wi-Fi vs. kept local-only |
-
----
-
-## Supported platforms
-
-| OS | Architectures |
-| --- | --- |
-| Windows | `amd64`, `arm64`, `386` |
-| macOS | `arm64`, `amd64` |
-| Linux | `amd64`, `arm64`, `arm`, `riscv64` |
-| FreeBSD | `amd64` |
 
 ## Running it
 

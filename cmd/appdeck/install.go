@@ -622,9 +622,8 @@ func headerNames(entries []archiveHeader) []string {
 
 // ---- RAR, via an external extractor ----------------------------------------
 //
-// Go's stdlib cannot read RAR (the format is proprietary) and this launcher
-// is stdlib-only, so RAR imports shell out to the first capable extractor
-// found on the machine — bsdtar (the tar.exe shipped with Windows 10+ and
+// Go's stdlib cannot read RAR (the format is proprietary), so RAR imports shell
+// out to the first capable extractor found on the machine — bsdtar (the tar.exe shipped with Windows 10+ and
 // macOS), 7-Zip or unrar. The extractor is never trusted: it unpacks into a
 // dot-named staging folder inside the app container (ignored by discovery,
 // same volume as the destination), and only what survives a guarded walk —

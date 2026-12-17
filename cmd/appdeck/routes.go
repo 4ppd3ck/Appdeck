@@ -407,7 +407,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	// Dashboard loopback mode (launcher.json): the launcher's own UI and API
 	// answer only this computer. Shared APPS keep their own ports and stay
 	// LAN-reachable — this restricts the deck, not the apps.
-	if settingsLoopback.Load() && !fromLocalMachine(r) && path != "/api/health" {
+	if s.loopbackOnly.Load() && !fromLocalMachine(r) && path != "/api/health" {
 		s.writeJSON(w, http.StatusForbidden, map[string]string{
 			"error": "the dashboard is limited to this computer (launcher setting)"})
 		return
@@ -556,7 +556,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			out.Warnings = append([]string(nil), s.warnings...)
 		}
 		s.mu.Unlock()
-		if lan := lanIP(); lan != "" {
+		if lan := lanIP(); lan != "" && s.cfg.Host != "127.0.0.1" && !s.loopbackOnly.Load() {
 			out.Lan = &lan
 			u := fmt.Sprintf("http://%s:%d", lan, s.cfg.Port)
 			out.LanURL = &u
@@ -921,7 +921,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		w.Header().Set("Cache-Control", "max-age=86400")
 		_, _ = w.Write([]byte(siteWebManifest))
-	case r.Method == http.MethodGet && (path == "/dashboard.css" || path == "/dashboard.js"):
+	case r.Method == http.MethodGet && (path == "/dashboard.css" || (strings.HasPrefix(path, "/js/") && strings.HasSuffix(path, ".js") && !strings.Contains(path, ".."))):
 		s.serveDashboardAsset(w, path)
 	case r.Method == http.MethodGet && path == "/favicon.ico":
 		w.WriteHeader(http.StatusNoContent)
@@ -1105,7 +1105,7 @@ func (s *Server) serveDashboardAsset(w http.ResponseWriter, path string) {
 	var body []byte
 	var err error
 	if !embeddedBuild {
-		body, err = os.ReadFile(filepath.Join(filepath.Dir(s.cfg.IndexFile), name))
+		body, err = os.ReadFile(filepath.Join(filepath.Dir(s.cfg.IndexFile), filepath.FromSlash(name)))
 	}
 	if len(body) == 0 {
 		body, err = readDashboardSource(name)

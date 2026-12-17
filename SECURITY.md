@@ -41,9 +41,11 @@ The launcher also enforces, per request, server-side:
 - **`LAUNCHER_LAN_TOKEN`.** Optional. When set, state-changing requests from
   non-loopback callers must carry `X-AppDeck-Token: <value>`. It's a fence,
   not encryption — set it in addition to TLS, not instead of it.
-- **Dashboard loopback mode.** ⚙ Deck tools ▸ 🛜 Dashboard reachability ▸
-  *this computer only*. The strongest switch: logs and the app list stop
-  being served to the network entirely. Shared *apps* keep their own ports.
+- **Dashboard loopback mode (default).** By default the dashboard binds
+  `127.0.0.1` (*this computer only*) so logs, the app list, and start/stop
+  stay off the network. Switch on network access in ⚙ Deck tools ▸ 🛜
+  Dashboard reachability (or set `HOST=0.0.0.0`) when you want other devices
+  on your Wi-Fi to reach it. Shared *apps* keep their own ports.
 
 ## 2. Free TLS — what you get and what it costs
 
@@ -134,10 +136,11 @@ tunnel (usually pointless — SSH already encrypts).
 
 ### When you're only ever on your own Wi-Fi
 
-Skip tunnels. Keep the dashboard reachable on the LAN for phones/tablets,
-use the 🔒 `https://` link, set `LAUNCHER_LAN_TOKEN` for peace of mind, and
-flip on **loopback mode** whenever guests come over or you're done for the
-day.
+Skip tunnels. Switch on dashboard reachability in ⚙ Deck tools ▸ 🛜
+Dashboard reachability (or set `HOST=0.0.0.0`) when you want phones/tablets
+on your LAN to reach it, use the 🔒 `https://` link, set
+`LAUNCHER_LAN_TOKEN` for peace of mind, and switch it back to **this computer
+only** whenever guests come over or you're done for the day.
 
 ## 4. "I think I'm compromised" — renewal & response
 
@@ -216,6 +219,7 @@ there's nothing to rotate — consider setting one.
 
 ```bash
 # Env knobs (set before starting the launcher)
+HOST=0.0.0.0                   # bind all interfaces for LAN access (default 127.0.0.1)
 LAUNCHER_TLS=0                 # disable the HTTPS listener entirely
 LAUNCHER_TLS_PORT=8443         # move the HTTPS port
 LAUNCHER_ALLOWED_HOSTS=deck.example.com,deck.lan

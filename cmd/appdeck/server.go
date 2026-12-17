@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,9 +75,10 @@ func DefaultConfig() Config {
 			StateFile: filepath.Join(dataDir, "state.json"),
 			LogDir:    filepath.Join(dataDir, "logs"),
 			IndexFile: "", // served from the embedded dashboard
-			Host:      envOr("HOST", "0.0.0.0"),
+			Host:      envOr("HOST", "127.0.0.1"),
 			Port:      envInt("PORT", 9090),
 			TLSPort:   tlsPortFromEnv(),
+			LANToken:  os.Getenv("LAUNCHER_LAN_TOKEN"),
 			PortsFile: filepath.Join(dataDir, "ports.json"),
 			Warning:   storageWarning,
 		}
@@ -114,7 +116,7 @@ func DefaultConfig() Config {
 		StateFile:   filepath.Join(dataDir, "state.json"),
 		LogDir:      logDir,
 		IndexFile:   filepath.Join(root, "index.html"),
-		Host:        envOr("HOST", "0.0.0.0"),
+		Host:        envOr("HOST", "127.0.0.1"),
 		Port:        envInt("PORT", 9090),
 		TLSPort:     tlsPortFromEnv(),
 		LANToken:    os.Getenv("LAUNCHER_LAN_TOKEN"),
@@ -370,8 +372,9 @@ type stateMap map[string]stateEntry
 // Server implements http.Handler. One instance owns the app registry, the
 // in-flight guard and the state-file lock (Python: APPS / INFLIGHT / MUTEX).
 type Server struct {
-	cfg      Config
-	apps     []*App
+	cfg          Config
+	loopbackOnly atomic.Bool
+	apps         []*App
 	byID     map[string]*App
 	mu       sync.Mutex
 	inflight map[string]struct{}

@@ -618,10 +618,20 @@ func (s *Server) updateGitHubZip(tag string, stall time.Duration) ([]byte, strin
 		}
 		return nil, "", "", fmt.Errorf("downloading %s: %v", ranked[0].Name, err)
 	}
-	// Same verification imported prebuilts get: against the release's
-	// checksum (per-asset .sha256 sidecar or the SHA256SUMS bundle
-	// release.sh publishes) — the zip replaces the launcher binary.
-	if err := verifyReleaseChecksum(rel, ranked[0], body, nil); err != nil {
+	// Verify against the off-GitHub Ed25519 signing key when configured
+	// (release.sh stamps releaseSigningPubKey), or fall back to the
+	// release's SHA256SUMS/.sha256 checksum on unconfigured dev builds.
+	pubKey, err := releasePubKey()
+	if err != nil {
+		return nil, "", "", err
+	}
+	if pubKey != nil {
+		if err := verifyReleaseSignature(rel, ranked[0], body, pubKey, nil); err != nil {
+			return nil, "", "", err
+		}
+	} else if os.Getenv("LAUNCHER_REQUIRE_SIG") == "1" {
+		return nil, "", "", fmt.Errorf("release signing public key is not configured")
+	} else if err := verifyReleaseChecksum(rel, ranked[0], body, nil); err != nil {
 		return nil, "", "", err
 	}
 	prefix := fmt.Sprintf("GitHub release %s (%s)", rel.Tag, ranked[0].Name)
