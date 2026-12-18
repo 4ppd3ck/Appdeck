@@ -24,9 +24,9 @@ EDGE = (0x48, 0x45, 0x78, 255)
 ROCKET = (0x9A, 0x91, 0xFF, 255)
 WINDOW_LANGUAGE = 1033
 WINDOW_MACHINES = {
-    "386": 0x014C,
-    "amd64": 0x8664,
-    "arm64": 0xAA64,
+    "386": (0x014C, 0x0007),    # IMAGE_REL_I386_DIR32NB
+    "amd64": (0x8664, 0x0003),  # IMAGE_REL_AMD64_ADDR32NB
+    "arm64": (0xAA64, 0x0002),  # IMAGE_REL_ARM64_ADDR32NB
 }
 
 
@@ -111,7 +111,7 @@ def resource_directory(entries):
     return header + b"".join(struct.pack("<II", name, target) for name, target in entries)
 
 
-def windows_resource_object(machine, icon_payloads):
+def windows_resource_object(machine, reloc_type, icon_payloads):
     count = len(icon_payloads)
     icon_type_offset = 32
     icon_languages_offset = icon_type_offset + 16 + count * 8
@@ -171,21 +171,36 @@ def windows_resource_object(machine, icon_payloads):
 
     section_size = (len(resource) + 3) & ~3
     resource.extend(b"\0" * (section_size - len(resource)))
-    coff_header = struct.pack("<HHIIIHH", machine, 1, 0, 0, 0, 0, 0)
+
+    # Every IMAGE_RESOURCE_DATA_ENTRY.OffsetToData must carry an ADDR32NB
+    # relocation against .rsrc so the PE linker adds the section's final RVA.
+    reloc_count = count + 1
+    relocs = bytearray()
+    for index in range(reloc_count):
+        rva_field = data_entries_offset + index * 16
+        relocs += struct.pack("<IIH", rva_field, 0, reloc_type)
+
+    raw_offset = 60  # 20-byte COFF header + 40-byte section header
+    reloc_offset = raw_offset + len(resource)
+    symtab_offset = reloc_offset + len(relocs)
+    symtab = struct.pack("<8sIHHBB", b".rsrc\0\0\0", 0, 1, 0, 3, 0) + struct.pack("<I", 4)
+
+    coff_header = struct.pack("<HHIIIHH", machine, 1, 0, symtab_offset, 1, 0, 0)
     section_header = struct.pack(
         "<8sIIIIIIHHI",
-        b".rsrc\0\0\0", len(resource), 0, len(resource), 60, 0, 0, 0, 0,
+        b".rsrc\0\0\0", len(resource), 0, len(resource), raw_offset,
+        reloc_offset, 0, reloc_count, 0,
         0x40000040,
     )
-    return coff_header + section_header + resource
+    return coff_header + section_header + resource + relocs + symtab
 
 
 def write_windows_resources(master):
     payloads = [(size, png_bytes(master, size)) for size in ICON_SIZES]
-    for arch, machine in WINDOW_MACHINES.items():
+    for arch, (machine, reloc_type) in WINDOW_MACHINES.items():
         path = os.path.join(ROOT, "cmd", "appdeck", f"rsrc_windows_{arch}.syso")
         with open(path, "wb") as f:
-            f.write(windows_resource_object(machine, payloads))
+            f.write(windows_resource_object(machine, reloc_type, payloads))
 
 
 def write_macos_icon(master):
