@@ -143,6 +143,7 @@ func init() {
 	// and the dashboard resurfaces through the main window.
 	trayOpenURL = openAppWindow
 	trayShowDashboard = trayWinShowDashboard
+	trayBeforeExit = trayWinCleanup
 }
 
 // utf16Ptr is syscall.UTF16PtrFromString with our own strings — a NUL can
@@ -237,6 +238,20 @@ func subclassMainWindow(hwnd uintptr) {
 		// 32-bit Windows: SetWindowLongW is the pointer-sized variant there
 		old, _, _ := procSetWindowLongW.Call(hwnd, gwlWndProc, trayMainProcCb)
 		trayOldProc = old
+	}
+}
+
+// trayWinCleanup removes the taskbar tray icon and closes the subclassed
+// WebView2 window directly instead of letting WM_CLOSE hide to the tray.
+func trayWinCleanup() {
+	trayActiveFlag.Store(false)
+	trayRemoveIcon()
+	if trayMainHwnd != 0 {
+		procShowWindow.Call(trayMainHwnd, swHide)
+		procPostMessageW.Call(trayMainHwnd, wmClose, 0, 0)
+	}
+	if trayMsgHwnd != 0 {
+		procPostMessageW.Call(trayMsgHwnd, wmClose, 0, 0)
 	}
 }
 

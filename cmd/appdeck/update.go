@@ -793,6 +793,17 @@ func launcherExePath() string {
 	return filepath.Clean(exePath)
 }
 
+// sameExePath reports whether two executable paths refer to the same binary.
+// Windows paths are case-insensitive (Explorer vs Desktop\appdeck.exe vs AppDeck.exe).
+func sameExePath(a, b string) bool {
+	a = filepath.Clean(a)
+	b = filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 // recordInstalledRelease remembers that the package just swapped in came
 // from the given release tag. Best effort: the install itself is already
 // complete, so a failure is logged and the tag simply stays unknown.
@@ -828,7 +839,7 @@ func (s *Server) releaseState() (running, pending string) {
 	if json.Unmarshal(data, &rec) != nil || rec.Tag == "" {
 		return running, ""
 	}
-	if exe := launcherExePath(); exe != "" && rec.Exe != exe {
+	if exe := launcherExePath(); exe != "" && !sameExePath(rec.Exe, exe) {
 		return running, "" // another launcher install shares this data directory
 	}
 	if rec.PID == os.Getpid() && rec.StartedAt == procStartedAt {

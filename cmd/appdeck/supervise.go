@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -1257,13 +1258,34 @@ func (s *Server) stopAppLocked(a *App) *actionResp {
 // Apps running without a state entry (started outside the launcher) survive.
 func (s *Server) killAllApps() {
 	st := loadState(s.cfg.StateFile)
+	var targets []*App
 	for _, a := range s.appsList() {
-		if _, ours := st[a.ID]; !ours {
-			continue
+		if _, ours := st[a.ID]; ours {
+			targets = append(targets, a)
 		}
-		if res := s.stopApp(a); !res.OK {
-			fmt.Printf("  ! could not stop %s: %s\n", a.Name, res.Error)
-		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []string
+	)
+	for _, a := range targets {
+		wg.Add(1)
+		go func(app *App) {
+			defer wg.Done()
+			if res := s.stopApp(app); !res.OK {
+				mu.Lock()
+				errs = append(errs, fmt.Sprintf("  ! could not stop %s: %s\n", app.Name, res.Error))
+				mu.Unlock()
+			}
+		}(a)
+	}
+	wg.Wait()
+	for _, msg := range errs {
+		fmt.Print(msg)
 	}
 }
 

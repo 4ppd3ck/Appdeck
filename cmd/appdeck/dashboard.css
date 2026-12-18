@@ -366,7 +366,7 @@
   }
   .batch-check input { width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent); }
   body.select-mode .batch-check { display: block; }
-  body.select-mode .pin { display: none; }
+  body.select-mode .pin, body.select-mode .card-wifi-state { display: none; }
   .batch-bar {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 55;
     display: flex; align-items: center; gap: 14px;
@@ -1316,7 +1316,16 @@ body { background: var(--ui-bg); color: var(--ui-ink); }
 .card-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-title { min-width: 0; flex: 0 1 auto; overflow: hidden; color: var(--ui-ink); font-weight: 680; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
 .card-title-row .pin { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; }
-.card-wifi-state { display: inline-flex; align-items: center; flex: none; color: var(--accent-2); }
+.card-wifi-state {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ui-muted); opacity: .45; cursor: pointer;
+  transition: color .14s ease, opacity .14s ease, background-color .14s ease;
+}
+.card-wifi-state:hover:not(:disabled) { opacity: 1; color: var(--ui-ink); background: rgba(255,255,255,.06); }
+.card-wifi-state.on { opacity: 1; color: var(--accent-2); background: color-mix(in srgb, var(--accent-2) 14%, transparent); }
+.card-wifi-state.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-2) 22%, transparent); }
+.card-wifi-state:disabled { opacity: .3; cursor: default; }
 .card-wifi-state .ic { width: 14px; height: 14px; }
 .card-kind { display: flex; gap: 6px; align-items: center; margin-top: 4px; color: var(--ui-muted); font-size: 12px; }
 .card .pin, .card .batch-check { flex: none; }

@@ -112,6 +112,9 @@ func startWindowWatchdog(s *Server) {
 func (s *Server) beginShutdown(reason string) {
 	lifecycle.once.Do(func() {
 		fmt.Fprintf(os.Stderr, "[launcher] shutting down: %s\n", reason)
+		if trayBeforeExit != nil {
+			trayBeforeExit()
+		}
 		s.killAllApps()
 		os.Exit(0)
 	})

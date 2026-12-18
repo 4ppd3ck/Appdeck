@@ -98,12 +98,10 @@ $("#btn-prereqs").addEventListener("click", () => openSettings("prereqs"));
 $("#prereq-close").addEventListener("click", () => $("#prereq-overlay").classList.remove("show"));
 $("#prereq-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) $("#prereq-close").click(); });
 
-// Drag a web app between the two sections to flip its Wi-Fi sharing. The
-// server saves a per-app override (network.json) and restarts a running app
-// so the new bind host takes effect immediately. Desktop apps can't be
-// dragged — they have no web page to share. Cards also carry a 🛜/모 toggle
-// button that flips the same setting (drag-and-drop does not fire inside the
-// native WKWebView window, so the button is the reliable path there).
+// flipNetwork updates Wi-Fi sharing for an app (used by both the card's
+// clickable Wi-Fi icon and its Options menu entry). The server saves a per-app
+// override (network.json) and restarts a running app so the new bind host
+// takes effect immediately. Desktop apps have no web page to share.
 async function flipNetwork(id, enabled) {
   busy.add(id);
   render();
@@ -116,71 +114,6 @@ async function flipNetwork(id, enabled) {
   busy.delete(id);
   await refresh();
 }
-// Auto-scroll while dragging: with many apps per section the other drop
-// zone can be a full page away, and WebKit does not auto-scroll during an
-// HTML5 drag — so nudge the window toward the pointer whenever it nears a
-// viewport edge. dragover keeps firing for the whole drag session (WebKit
-// emits it on a timer, even for a stationary pointer); the rAF loop scrolls
-// between events and stops when the drag ends or the stream goes quiet.
-let dragPointerY = -1, dragLastSeen = 0, dragScrollRaf = 0;
-function endDragSession() {
-  dragPointerY = -1;
-  if (dragScrollRaf) { cancelAnimationFrame(dragScrollRaf); dragScrollRaf = 0; }
-  $("#drag-hint").hidden = true;
-}
-document.addEventListener("dragover", (e) => { dragPointerY = e.clientY; dragLastSeen = performance.now(); }, true);
-document.addEventListener("dragstart", (e) => {
-  const card = e.target.closest ? e.target.closest(".card[data-net]") : null;
-  const app = card && apps.find(a => a.id === card.dataset.id);
-  $("#drag-hint").textContent = app
-    ? `Dragging “${app.name}” — drop it in the other section to change Wi-Fi sharing · hold near a window edge to auto-scroll`
-    : "Drop the card in the other section to change Wi-Fi sharing · hold near a window edge to auto-scroll";
-  $("#drag-hint").hidden = false;
-  if (!dragScrollRaf) dragScrollRaf = requestAnimationFrame(dragScrollTick);
-}, true);
-function dragScrollTick() {
-  const fresh = performance.now() - dragLastSeen < 1500;
-  if (dragPointerY < 0 || !fresh) { dragScrollRaf = 0; return; }
-  const margin = 90, h = innerHeight;
-  let v = 0;
-  if (dragPointerY < margin) v = -Math.ceil((margin - dragPointerY) / 6) - 2;
-  else if (dragPointerY > h - margin) v = Math.ceil((dragPointerY - (h - margin)) / 6) + 2;
-  if (v) window.scrollBy(0, v);
-  dragScrollRaf = requestAnimationFrame(dragScrollTick);
-}
-document.addEventListener("drop", endDragSession, true);
-document.addEventListener("dragend", endDragSession, true);
-groupsEl.addEventListener("dragstart", (e) => {
-  const card = e.target.closest(".card[data-net]");
-  if (!card) { e.preventDefault(); return; }
-  e.dataTransfer.setData("text/plain", card.dataset.id);
-  e.dataTransfer.effectAllowed = "move";
-});
-groupsEl.addEventListener("dragover", (e) => {
-  const zone = e.target.closest(".group[data-drop]");
-  if (!zone) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = "move";
-  zone.classList.add("dragover");
-});
-groupsEl.addEventListener("dragleave", (e) => {
-  const zone = e.target.closest(".group[data-drop]");
-  if (zone) zone.classList.remove("dragover");
-});
-groupsEl.addEventListener("drop", async (e) => {
-  const zone = e.target.closest(".group[data-drop]");
-  if (!zone) return;
-  e.preventDefault();
-  document.querySelectorAll(".group.dragover").forEach(z => z.classList.remove("dragover"));
-  const id = e.dataTransfer.getData("text/plain");
-  const card = document.getElementById(`card-${id}`);
-  if (!card || card.dataset.net === zone.dataset.drop) return; // no change
-  const app = apps.find(a => a.id === id);
-  if (!app || app.desktop) return;
-  const enabled = zone.dataset.drop === "wifi";
-  if (enabled && !(await uiConfirm(`Put “${app.name}” on the Wi-Fi?\nEvery device on this network will be able to open it.`, { title: "Share on Wi-Fi", okText: "Share" }))) return;
-  flipNetwork(id, enabled);
-});
 groupsEl.addEventListener("click", (e) => {
   const cat = e.target.closest(".cat-label");
   if (cat) {
@@ -332,8 +265,7 @@ groupsEl.addEventListener("click", async (e) => {
     }
     await act(id, "start", p);
   } else if (action === "network-toggle") {
-    // The Wi-Fi option flips sharing state and moves the card between
-    // sections, just like dragging the card to the other section.
+    // Flips Wi-Fi sharing for any non-desktop app (web apps & hosted pages).
     if (app.desktop) return;
     const enabled = !app.network;
     if (enabled && !(await uiConfirm(`Put “${app.name}” on the Wi-Fi?\nEvery device on this network will be able to open it.`, { title: "Share on Wi-Fi", okText: "Share" }))) return;
