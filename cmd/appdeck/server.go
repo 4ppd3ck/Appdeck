@@ -375,9 +375,9 @@ type Server struct {
 	cfg          Config
 	loopbackOnly atomic.Bool
 	apps         []*App
-	byID     map[string]*App
-	mu       sync.Mutex
-	inflight map[string]struct{}
+	byID         map[string]*App
+	mu           sync.Mutex
+	inflight     map[string]struct{}
 	// warnings holds non-fatal registry problems (invalid third-party
 	// manifests, exhausted port range) reported on /api/health.
 	warnings []string
@@ -493,6 +493,7 @@ func NewServer(cfg Config) (*Server, error) {
 	nativeConfigureDownloads(ls.DownloadDir, ls.DownloadAsk)
 	s.startHealthProber()
 	s.startWatchFolder()
+	s.startLogPruner()
 	return s, nil
 }
 
@@ -896,5 +897,5 @@ type logsResp struct {
 }
 
 func (s *Server) logPath(a *App) string {
-	return filepath.Join(s.cfg.LogDir, a.ID+".log")
+	return filepath.Join(s.cfg.LogDir, a.ID, "current.log")
 }

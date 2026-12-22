@@ -635,6 +635,58 @@ var toolPresets = []toolPreset{
 			"Windows: install from https://tailscale.com/download",
 			"Linux: curl -fsSL https://tailscale.com/install.sh | sh"),
 	},
+	// The toolchains git import can detect (gitimport.go: Maven/Gradle,
+	// .NET, Ruby and Zig repositories). Detection only — each has its own
+	// installer the launcher does not drive — so an app's `requires` chip
+	// resolves and the missing-tool hint names the right thing.
+	{
+		ID:          "java",
+		Name:        "Java",
+		Desc:        "Needed by Maven and Gradle apps",
+		PointHint:   "Point to the java binary or its bin folder (e.g. /Library/Java/JavaVirtualMachines/<jdk>/Contents/Home/bin).",
+		probe:       probeVersion("java", "java", "-version"),
+		defaultRoot: toolsRoot(),
+		installNote: perOSNote(
+			"macOS: brew install openjdk",
+			"Windows: install from https://adoptium.net",
+			"Debian/Ubuntu: apt install default-jdk · Fedora: dnf install java-latest-openjdk"),
+	},
+	{
+		ID:          "ruby",
+		Name:        "Ruby",
+		Desc:        "Needed by Ruby apps",
+		PointHint:   "Point to the ruby binary or its bin folder.",
+		probe:       probeVersion("ruby", "ruby", "--version"),
+		defaultRoot: toolsRoot(),
+		installNote: perOSNote(
+			"macOS: ships with the OS, or  brew install ruby",
+			"Windows: https://rubyinstaller.org",
+			"Debian/Ubuntu: apt install ruby · Fedora: dnf install ruby"),
+	},
+	{
+		ID:          "dotnet",
+		Name:        ".NET SDK",
+		Desc:        "Needed by .NET apps",
+		PointHint:   "Point to the dotnet binary or its folder (e.g. /usr/local/share/dotnet).",
+		probe:       probeVersion("dotnet", "dotnet", "--version"),
+		defaultRoot: toolsRoot(),
+		installNote: perOSNote(
+			"macOS: brew install --cask dotnet-sdk",
+			"Windows: install from https://dotnet.microsoft.com/download",
+			"Linux: see https://dotnet.microsoft.com/download (or the dotnet package)"),
+	},
+	{
+		ID:          "zig",
+		Name:        "Zig",
+		Desc:        "Needed by Zig apps",
+		PointHint:   "Point to the zig binary or its folder.",
+		probe:       probeVersion("zig", "zig", "version"),
+		defaultRoot: toolsRoot(),
+		installNote: perOSNote(
+			"macOS: brew install zig",
+			"Windows: install from https://ziglang.org/download",
+			"Linux: install from https://ziglang.org/download, or the distro's zig package"),
+	},
 }
 
 // probeVersion builds a probe that finds the tool (the shared lookup:

@@ -275,6 +275,16 @@ func TestParseFirstPID(t *testing.T) {
 	}
 }
 
+// TestMain pins every wrapper the suite builds to ad-hoc signing. Without
+// it ensureTccBundle resolves the per-app identity through the login
+// keychain: a fixture named after a real installed app ("Sleeper",
+// "Sentinel") made codesign prompt for that app's private key, and any
+// other name silently imported a new self-signed certificate.
+func TestMain(m *testing.M) {
+	signingIdentityFor = func(*App) string { return "-" }
+	os.Exit(m.Run())
+}
+
 func TestWrapperIdentityName(t *testing.T) {
 	cases := map[string]string{
 		"Descale":                "AppDeck App Wrapper: Descale",

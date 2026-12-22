@@ -34,8 +34,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -97,26 +97,29 @@ func main() {
 		return
 	}
 	cfg := DefaultConfig()
-	if os.Getenv("PORT") == "" || os.Getenv("HOST") == "" {
-		if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "launcher.json")); err == nil {
-			var ls struct {
-				DashboardPort     *int  `json:"dashboardPort"`
-				DashboardLoopback *bool `json:"dashboardLoopback"`
+	launcherKeepDays := defaultLogRetentionDays
+	if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "launcher.json")); err == nil {
+		var ls struct {
+			DashboardPort            *int  `json:"dashboardPort"`
+			DashboardLoopback        *bool `json:"dashboardLoopback"`
+			LauncherLogRetentionDays *int  `json:"launcherLogRetentionDays"`
+		}
+		if json.Unmarshal(raw, &ls) == nil {
+			if os.Getenv("PORT") == "" && ls.DashboardPort != nil && *ls.DashboardPort >= 1024 && *ls.DashboardPort <= 65535 {
+				cfg.Port = *ls.DashboardPort
 			}
-			if json.Unmarshal(raw, &ls) == nil {
-				if os.Getenv("PORT") == "" && ls.DashboardPort != nil && *ls.DashboardPort >= 1024 && *ls.DashboardPort <= 65535 {
-					cfg.Port = *ls.DashboardPort
-				}
-				if os.Getenv("HOST") == "" && ls.DashboardLoopback != nil && !*ls.DashboardLoopback {
-					cfg.Host = "0.0.0.0"
-				}
+			if os.Getenv("HOST") == "" && ls.DashboardLoopback != nil && !*ls.DashboardLoopback {
+				cfg.Host = "0.0.0.0"
+			}
+			if ls.LauncherLogRetentionDays != nil && *ls.LauncherLogRetentionDays >= 0 && *ls.LauncherLogRetentionDays <= maxLogRetentionDays {
+				launcherKeepDays = *ls.LauncherLogRetentionDays
 			}
 		}
 	}
 	_ = os.WriteFile(filepath.Join(cfg.DataDir, "launcher.port"), []byte(strconv.Itoa(cfg.Port)), 0o644)
 	if guiBuild {
 		// windowsgui builds have no console; keep the output for launcher.log.
-		redirectOutputToLog(cfg.LogDir)
+		redirectOutputToLog(cfg.LogDir, launcherKeepDays)
 	}
 	fail := func(msg string) {
 		fmt.Fprintln(os.Stderr, msg)

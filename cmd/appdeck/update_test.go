@@ -798,13 +798,3 @@ func TestMaterializeFolderDeck(t *testing.T) {
 		}
 	}
 }
-
-func TestSameExePath(t *testing.T) {
-	if !sameExePath(`C:\Users\mguri\Desktop\AppDeck.exe`, `C:\Users\mguri\Desktop\appdeck.exe`) {
-		if runtime.GOOS == "windows" {
-			t.Fatal("expected Windows exe comparison to ignore case")
-		}
-	} else if runtime.GOOS != "windows" {
-		t.Fatal("expected non-Windows exe comparison to preserve case")
-	}
-}

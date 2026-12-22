@@ -102,6 +102,7 @@ func stopPrivilegedElevated(pid int) error {
 // stands for the app in status checks and the exited channel closes
 // exactly when the app does.
 func (s *Server) startElevated(tool string, argv []string, a *App) (int, chan struct{}, error) {
+	_ = os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755)
 	logFile, err := os.OpenFile(s.logPath(a), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return 0, nil, err

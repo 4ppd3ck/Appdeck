@@ -337,6 +337,7 @@ func (s *Server) logLifecycleNote(a *App, note string) {
 	if s.cfg.LogDir == "" {
 		return
 	}
+	_ = os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755)
 	f, err := os.OpenFile(s.logPath(a), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return

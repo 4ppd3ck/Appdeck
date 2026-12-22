@@ -33,8 +33,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -162,8 +164,8 @@ func (s *Server) importGit(w http.ResponseWriter, src gitSource, qs map[string]s
 	releasesHint := ""
 	var rel *ghReleaseInfo
 	var relErr error
-	if src.host == "github.com" && src.owner != "" && qs["source"] != "1" {
-		rel, relErr = fetchBestGitHubRelease(src.owner, src.repo)
+	if src.owner != "" && qs["source"] != "1" {
+		rel, relErr = fetchBestRelease(src)
 		if rel != nil {
 			appname := strings.TrimSpace(qs["appname"])
 			if appname == "" {
@@ -172,6 +174,9 @@ func (s *Server) importGit(w http.ResponseWriter, src gitSource, qs map[string]s
 					appname = filepath.Base(src.subpath)
 				}
 			}
+			// The tag is what this import installs — the success tail stamps
+			// it into the manifest next to origin.
+			job.setVersion(rel.Tag)
 			if handled, why := s.importReleaseAssets(w, rel, src.owner+"/"+src.repo, appname, qs, job); handled {
 				return
 			} else if why != "" {
@@ -235,8 +240,32 @@ func (s *Server) importGit(w http.ResponseWriter, src gitSource, qs map[string]s
 		}
 		appDir = filepath.Join(stage, "app")
 	} else {
+		// Read the commit before the history goes: the short SHA is the
+		// version stamp for a source import.
+		job.setVersion(gitHeadSHA(git, appDir))
 		os.RemoveAll(filepath.Join(appDir, ".git")) // history never installs
+		// Monorepo auto-detection: the URL named the whole repository but
+		// the root carries no layout the launcher runs at all. A nested
+		// folder that looks like an app (app.json, go.mod, package.json, …)
+		// becomes the app instead — the GitHub web-UI /tree/<ref>/<folder>
+		// behavior, discovered from the tree itself. The name follows the
+		// folder the way an explicit subfolder URL would. A root that is
+		// itself runnable (even only as a static page) is never overridden:
+		// the author's top level is the more deliberate choice.
+		if layoutRank(appDir) == -1 {
+			if sub, _ := nestedAppDir(appDir); sub != "" {
+				job.logf("no app at the repository root — installing the nested app in %s",
+					strings.TrimPrefix(strings.TrimPrefix(sub, appDir), string(filepath.Separator)))
+				appDir = sub
+				src.name = filepath.Base(sub)
+				os.RemoveAll(filepath.Join(appDir, ".git"))
+			}
+		}
 	}
+	// What this import installed, when the prebuilt path was not taken: the
+	// cloned commit's short SHA. A tag/branch URL re-imports the same ref,
+	// so the SHA is the honest version stamp for a source import.
+
 	// Platform gate: a repository whose releases, README or dependency
 	// manifests bind it to another OS installs only a card that can never
 	// start here. Refuse with the evidence — ?force=1 overrides, the same
@@ -253,6 +282,12 @@ func (s *Server) importGit(w http.ResponseWriter, src gitSource, qs map[string]s
 			})
 			return
 		}
+	}
+	// The repository's social-preview image is the icon the author chose for
+	// GitHub — a far better tile than a generated letter. Fetched before the
+	// icon backfill runs so a successful download wins over the fallbacks.
+	if src.host == "github.com" && src.owner != "" {
+		fetchRepoSocialIcon(src.owner, src.repo, appDir)
 	}
 	name := strings.TrimSpace(qs["appname"])
 	if name == "" {
@@ -276,16 +311,154 @@ func (s *Server) importGit(w http.ResponseWriter, src gitSource, qs map[string]s
 // next step: the project's releases page, where a binary for this platform
 // may exist even when the automated lookup found none.
 func releasesFailureHint(reason string, src gitSource) string {
-	if src.host != "github.com" || src.owner == "" {
+	if src.owner == "" {
 		return ""
 	}
 	what := "no prebuilt release asset matched " + runtime.GOOS + "/" + runtime.GOARCH
 	if reason != "" {
 		what = reason
 	}
-	return "Prebuilt binaries, if the project ships any: " +
-		"https://github.com/" + src.owner + "/" + src.repo + "/releases — " +
-		"download one for this platform and drop it into the import dialog (" + what + ")"
+	switch src.host {
+	case "github.com":
+		return "Prebuilt binaries, if the project ships any: " +
+			"https://github.com/" + src.owner + "/" + src.repo + "/releases — " +
+			"download one for this platform and drop it into the import dialog (" + what + ")"
+	case "gitlab.com":
+		return "Prebuilt binaries, if the project ships any: " +
+			"https://gitlab.com/" + src.owner + "/" + src.repo + "/-/releases — " +
+			"download one for this platform and drop it into the import dialog (" + what + ")"
+	case "codeberg.org":
+		return "Prebuilt binaries, if the project ships any: " +
+			"https://codeberg.org/" + src.owner + "/" + src.repo + "/releases — " +
+			"download one for this platform and drop it into the import dialog (" + what + ")"
+	case "bitbucket.org":
+		return "Prebuilt binaries, if the project ships any: " +
+			"https://bitbucket.org/" + src.owner + "/" + src.repo + "/downloads — " +
+			"download one for this platform and drop it into the import dialog (" + what + ")"
+	}
+	return ""
+}
+
+// nestedAppDir looks one and two levels below root for a folder that looks
+// like an app, for plain repository URLs whose app lives in a subfolder
+// (a monorepo the author did not link with a /tree/… URL). It returns the
+// best candidate folder and its layout rank; ("", -1) when nothing looks
+// like an app. Hidden folders, node_modules and build output are skipped.
+// Ties prefer the shallowest folder, then the alphabetically first — a
+// stable, explainable choice.
+func nestedAppDir(root string) (string, int) {
+	best, bestRank, bestDepth := "", -1, 0
+	consider := func(dir string, depth int) {
+		r := layoutRank(dir)
+		if r >= 0 && (best == "" || r < bestRank || (r == bestRank && depth < bestDepth)) {
+			best, bestRank, bestDepth = dir, r, depth
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", -1
+	}
+	for _, e := range entries {
+		if !e.IsDir() || skipNestedDir(e.Name()) {
+			continue
+		}
+		sub := filepath.Join(root, e.Name())
+		consider(sub, 1)
+		inner, err := os.ReadDir(sub)
+		if err != nil {
+			continue
+		}
+		for _, ie := range inner {
+			if !ie.IsDir() || skipNestedDir(ie.Name()) {
+				continue
+			}
+			consider(filepath.Join(sub, ie.Name()), 2)
+		}
+	}
+	return best, bestRank
+}
+
+// skipNestedDir names the folders that are never an app home: dependency
+// trees, build output, tests, CI scaffolding, anything hidden.
+func skipNestedDir(name string) bool {
+	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+		return true
+	}
+	switch strings.ToLower(name) {
+	case "node_modules", "vendor", "target", "dist", "build", "bin", "obj",
+		"test", "tests", "testdata", "docs", "examples", "tools",
+		"internal", "pkg", "cmd", "src-tauri":
+		return true
+	}
+	return false
+}
+
+// layoutRank scores how readily a folder is an app the launcher can run:
+// lower is better, -1 is "no recognizable layout". The ranks mirror
+// generateAppManifest's switch order — an explicit manifest outranks a
+// toolchain manifest, which outranks a bare HTML page.
+func layoutRank(dir string) int {
+	switch {
+	case fileExists(filepath.Join(dir, manifestFileName)):
+		return 0
+	case composeFile(dir) != "":
+		return 1
+	case fileExists(filepath.Join(dir, "Cargo.toml")):
+		return 2
+	case fileExists(filepath.Join(dir, "go.mod")):
+		return 3
+	case fileExists(filepath.Join(dir, "package.json")):
+		return 4
+	case isPythonProject(dir):
+		return 5
+	case hasRootHTML(dir):
+		return 6
+	}
+	return -1
+}
+
+// gitHeadSHA returns the short SHA of the clone at dir ("" when git or the
+// clone is unavailable — the version stamp is best effort).
+func gitHeadSHA(git, dir string) string {
+	cmd := exec.Command(git, "-C", dir, "rev-parse", "--short", "HEAD")
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// fetchRepoSocialIcon downloads a repository's GitHub social-preview image
+// (the open-graph card the author configures) into the app folder as
+// icon.png. Best effort by design: a failure leaves the icon backfill to
+// run — repo file candidates, then the generated letter.
+func fetchRepoSocialIcon(owner, repo, dir string) {
+	for _, ic := range appIconNames {
+		if fileExists(filepath.Join(dir, ic.name)) {
+			return // an icon already exists — the author's or the repo's
+		}
+	}
+	req, err := http.NewRequest(http.MethodGet,
+		"https://opengraph.githubassets.com/1/"+owner+"/"+repo, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("User-Agent", "AppDeck")
+	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "image/") {
+		return // the repository has no configured social image (404/HTML)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil || len(data) == 0 || !bytes.HasPrefix(data, []byte("\x89PNG")) {
+		return // only real PNGs: the dashboard tiles render raster icons
+	}
+	_ = os.WriteFile(filepath.Join(dir, "icon.png"), data, 0o644)
 }
 
 // gitClone runs a shallow single-branch clone into dest. The job's context
@@ -293,12 +466,54 @@ func releasesFailureHint(reason string, src gitSource) string {
 // hard timeout on top; --progress streams git's own counters (counting,
 // receiving) into the import log, which both shows movement for big repos
 // and keeps the watchdog's clock alive.
+//
+// A GitHub clone that fails for want of credentials is retried once with
+// the token this machine already trusts (gh CLI, GITHUB_TOKEN, git
+// credential helper — the same discovery the release API uses), so private
+// repositories import without the user having to do anything. The token
+// never appears in the log: the retry prints the redacted URL.
 func gitClone(git string, src gitSource, dest string, job *jobLog) error {
-	args := []string{"clone", "--depth", "1", "--single-branch", "--progress"}
-	if src.ref != "" {
-		args = append(args, "--branch", src.ref)
+	err := runGitClone(git, src.cloneURL, src.ref, dest, job)
+	if err == nil || !gitCloneNeedsAuth(err) || src.host != "github.com" || src.owner == "" {
+		return err
 	}
-	args = append(args, src.cloneURL, dest)
+	token := githubToken()
+	if token == "" {
+		return err
+	}
+	authed := "https://x-access-token:" + token + "@" + src.host + "/" + src.owner + "/" + stripGitSuffix(src.repo)
+	job.logf("clone needs credentials — retrying with this machine's GitHub token")
+	return runGitClone(git, authed, src.ref, dest, job)
+}
+
+// gitCloneNeedsAuth reports whether a clone failure looks like a private
+// repository (or an anonymous rate limit) rather than a bad URL or a
+// missing network — the shapes a stored token can actually fix.
+func gitCloneNeedsAuth(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"authentication failed", "could not read username", "terminal prompts disabled",
+		"403", "404", "requested upstream", "repository not found",
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// runGitClone runs one git clone invocation (the anonymous one, or the
+// token-authenticated retry). The URL is logged redacted: anything between
+// a scheme and the following @ is a credential.
+func runGitClone(git, cloneURL, ref, dest string, job *jobLog) error {
+	args := []string{"clone", "--depth", "1", "--single-branch", "--progress"}
+	if ref != "" {
+		args = append(args, "--branch", ref)
+	}
+	args = append(args, cloneURL, dest)
 	baseCtx := context.Background()
 	if job != nil {
 		baseCtx = job.Context()
@@ -429,6 +644,11 @@ func generateAppManifest(dir, name string) error {
 		return fmt.Errorf("%q produces no valid app id", name)
 	}
 	a := App{ID: id, Name: name, Category: "Tools", Icon: "📦", URLPath: "/"}
+	// Mine the repository's own words before the layout switch fills the
+	// structural fields: the README's first paragraph is the description,
+	// and package.json / Cargo.toml / pyproject.toml carry a version the
+	// generated manifest would otherwise omit.
+	a.Desc, a.Version = mineProjectMetadata(dir)
 	switch {
 	case fileExists(filepath.Join(dir, "Cargo.toml")):
 		bin, err := pickRustBinary(dir, id)
@@ -442,7 +662,11 @@ func generateAppManifest(dir, name string) error {
 			a.Desktop = true
 		}
 	case fileExists(filepath.Join(dir, "go.mod")):
+		if err := checkGoToolchain(dir); err != nil {
+			return err
+		}
 		a.Binary = id + "-launcher"
+		a.Requires = []string{"go"}
 		if !goHTTPEntrypoint(dir) {
 			a.Desktop = true
 		}
@@ -479,6 +703,57 @@ func generateAppManifest(dir, name string) error {
 				a.Icon = "⌨"
 			}
 		}
+	case dotnetProject(dir):
+		// .NET: dotnet run builds on first start and runs the root project;
+		// ASP.NET Core references mark the web shape (everything else is a
+		// desktop card — console tools, WPF/WinForms, Avalonia).
+		a.Cmd = "dotnet run"
+		a.Icon = "🔷"
+		a.Requires = []string{"dotnet"}
+		if dotnetWebProject(dir) {
+			a.Port = 0
+		} else {
+			a.Desktop = true
+		}
+	case fileExists(filepath.Join(dir, "pom.xml")):
+		// Maven: build once when the target jar does not exist, then run it.
+		// Spring Boot's starter in the pom marks the web shape.
+		a.Cmd = `if [ ! -d target ]; then mvn -q -DskipTests package; fi; ` +
+			`exec java -jar "$(find target -maxdepth 1 -name '*.jar' | head -1)"`
+		a.Icon = "☕"
+		a.Requires = []string{"java"}
+		if specContains(dir, "pom.xml", "spring-boot") {
+			a.Port = 0
+		} else {
+			a.Desktop = true
+		}
+	case gradleProject(dir):
+		// Gradle: the wrapper runs whatever the build script's run task does.
+		a.Cmd = "./gradlew run"
+		a.Icon = "☕"
+		a.Requires = []string{"java"}
+		a.Desktop = true
+	case fileExists(filepath.Join(dir, "Gemfile")):
+		// Ruby: bundler installs the gem set, then bundler exec runs the
+		// entrypoint (bundle check is a fast no-op once gems are in).
+		entry, err := rubyEntry(dir)
+		if err != nil {
+			return err
+		}
+		a.Cmd = `bundle check >/dev/null 2>&1 || bundle install; exec bundle exec ruby ` + entry
+		a.Icon = "💎"
+		a.Requires = []string{"ruby"}
+		if specContains(dir, "Gemfile", "sinatra") || specContains(dir, "Gemfile", "rails") ||
+			specContains(dir, "Gemfile.lock", "sinatra") || specContains(dir, "Gemfile.lock", "rails") {
+			a.Port = 0
+		} else {
+			a.Desktop = true
+		}
+	case fileExists(filepath.Join(dir, "build.zig")):
+		a.Cmd = "zig build run"
+		a.Icon = "⚡"
+		a.Requires = []string{"zig"}
+		a.Desktop = true
 	default:
 		kind, entry := discoverableProject(dir)
 		if kind == "static" {
@@ -548,6 +823,268 @@ func isPythonProject(dir string) bool {
 		fileExists(filepath.Join(dir, "setup.py"))
 }
 
+// mineProjectMetadata reads the project's own metadata files for the
+// description and version a generated manifest would otherwise omit: the
+// README's first prose paragraph and the version field of package.json,
+// Cargo.toml or pyproject.toml. Everything is best effort — ("", "") when
+// nothing is found, and the manifest switch may overwrite the version with
+// a more specific source later.
+func mineProjectMetadata(dir string) (desc, version string) {
+	desc = readmeFirstParagraph(dir)
+	for _, v := range []string{packageJSONVersion(dir), cargoVersion(dir), pyprojectVersion(dir)} {
+		if v != "" {
+			version = v
+			break
+		}
+	}
+	return desc, version
+}
+
+// readmeFiles are the root spellings tried, in priority order.
+var readmeFiles = []string{"README.md", "Readme.md", "readme.md", "README.txt", "README"}
+
+// readmeFirstParagraph returns the README's first paragraph that carries
+// prose: not a heading, not a badge row, not an image or code fence. Only
+// the first 64 KiB are read — the interesting paragraph is always at the
+// top, and some READMEs are enormous.
+func readmeFirstParagraph(dir string) string {
+	var data []byte
+	for _, name := range readmeFiles {
+		var err error
+		data, err = os.ReadFile(filepath.Join(dir, name))
+		if err == nil {
+			break
+		}
+		data = nil
+	}
+	if data == nil {
+		return ""
+	}
+	if len(data) > 64*1024 {
+		data = data[:64*1024]
+	}
+	var b strings.Builder
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			if b.Len() > 0 {
+				break // the paragraph ended
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "```") ||
+			strings.HasPrefix(line, "!") || strings.HasPrefix(line, "<") ||
+			strings.HasPrefix(line, "|") || strings.HasPrefix(line, ">") ||
+			strings.HasPrefix(line, "[!") {
+			continue // heading, fence, image, HTML, table, quote, GitHub alert
+		}
+		// A line that is only badge images ("[![…](…)](…) …") is skipped.
+		if stripped := strings.TrimSpace(badgeLinePattern.ReplaceAllString(line, "")); stripped == "" {
+			continue
+		}
+		b.WriteString(line)
+		b.WriteString(" ")
+		if b.Len() > 300 {
+			break // enough for a card description
+		}
+	}
+	return truncateRunes(strings.TrimSpace(b.String()), 180)
+}
+
+// badgeLinePattern strips markdown badge-image links ("[![ci](…)](…)")
+// from a candidate paragraph line.
+var badgeLinePattern = regexp.MustCompile(`\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)`)
+
+// packageJSONVersion reads the "version" field of package.json.
+func packageJSONVersion(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return ""
+	}
+	var p struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(data, &p) != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Version)
+}
+
+// cargoVersion reads the [package] version of Cargo.toml. Nested workspace
+// member versions are out of scope — this runs on a directory that was
+// already identified as the project root.
+func cargoVersion(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
+	if err != nil {
+		return ""
+	}
+	return tomlTopLevelValue(string(data), "version", "[package]")
+}
+
+// pyprojectVersion reads the [project] version of pyproject.toml.
+func pyprojectVersion(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "pyproject.toml"))
+	if err != nil {
+		return ""
+	}
+	return tomlTopLevelValue(string(data), "version", "[project]")
+}
+
+// tomlTopLevelValue pulls one key's quoted value from a TOML table
+// ("version" inside the named table header). Tables before the target one
+// are skipped, so a top-level `version` never leaks in.
+func tomlTopLevelValue(data, key, table string) string {
+	inTable := table == ""
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inTable = strings.EqualFold(strings.TrimSpace(line), table)
+			continue
+		}
+		if !inTable {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), key) {
+			continue
+		}
+		return strings.Trim(strings.TrimSpace(v), `"'`)
+	}
+	return ""
+}
+
+// dotnetProject reports a .NET project: any root .csproj or solution file.
+func dotnetProject(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".csproj", ".fsproj", ".sln":
+			return true
+		}
+	}
+	return false
+}
+
+// dotnetWebProject reports whether the project references ASP.NET Core —
+// the marker of a web app in the .NET world.
+func dotnetWebProject(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext == ".csproj" || ext == ".fsproj" {
+			if specContains(dir, e.Name(), "Microsoft.AspNetCore") || specContains(dir, e.Name(), "Swashbuckle") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// gradleProject reports a Gradle project with a checked-in wrapper — the
+// only form that runs without a separately installed Gradle.
+func gradleProject(dir string) bool {
+	return (fileExists(filepath.Join(dir, "build.gradle")) ||
+		fileExists(filepath.Join(dir, "build.gradle.kts"))) &&
+		fileExists(filepath.Join(dir, "gradlew"))
+}
+
+// rubyEntry picks the entrypoint a Ruby project runs, mirroring the
+// conventional Python list.
+func rubyEntry(dir string) (string, error) {
+	for _, c := range []string{"main.rb", "app.rb", "server.rb", "run.rb", "start.rb", "bot.rb"} {
+		if fileExists(filepath.Join(dir, c)) {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("the repository is a Ruby project without a recognizable " +
+		"entrypoint (looked for main.rb, app.rb, server.rb, run.rb, start.rb, bot.rb) — add an app.json with a cmd field")
+}
+
+// specContains reports whether the named file in dir contains the token —
+// the cheap shape check the web-vs-desktop guesses use (no parser, files
+// are small manifests).
+func specContains(dir, file, token string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(string(data)), strings.ToLower(token))
+}
+
+// checkGoToolchain compares the go directive in go.mod against the
+// installed Go: a repository that declares a newer toolchain than this
+// machine has cannot build on first start, and the failure would only
+// surface as a cryptic compile error. The refusal names both versions.
+// Repositories without a go directive (or with no Go installed, which the
+// build reports in its own words) pass.
+func checkGoToolchain(dir string) error {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) != 2 || fields[0] != "go" {
+			continue
+		}
+		want, ok := goVersionParts(fields[1])
+		if !ok {
+			return nil
+		}
+		goBin, gerr := goToolPath()
+		if gerr != nil {
+			return nil // the build's own error names the missing toolchain
+		}
+		cmd := exec.Command(goBin, "version")
+		hideWindow(cmd)
+		out, err := cmd.Output()
+		if err != nil {
+			return nil
+		}
+		have, ok := goVersionParts(strings.TrimPrefix(strings.TrimSpace(string(out)), "go version "))
+		if !ok {
+			return nil
+		}
+		if have[0] < want[0] || (have[0] == want[0] && have[1] < want[1]) {
+			return fmt.Errorf("the repository requires Go %s but this machine has Go %s — "+
+				"upgrade Go (🧰 tab) to import it from source", fields[1], strings.TrimPrefix(strings.TrimSpace(string(out)), "go version "))
+		}
+		return nil
+	}
+	return nil
+}
+
+// goVersionParts parses a Go version ("1.24.3", or the leading "go1.24.3"
+// of `go version` output) into [major, minor]; ok=false when unparseable.
+func goVersionParts(v string) ([2]int, bool) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "go")
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return [2]int{}, false
+	}
+	var out [2]int
+	for i := 0; i < 2; i++ {
+		n, err := strconv.Atoi(strings.TrimSpace(parts[i]))
+		if err != nil {
+			return [2]int{}, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
 // pythonWebCrates are the server frameworks whose presence in a Python
 // project's dependency files marks it as a web app (the rest — CLIs, bots,
 // scripts — become desktop cards).
@@ -611,6 +1148,12 @@ func generatePythonRun(dir string) (string, bool, error) {
 		cmdLine = `V="$APPDECK_DATA/.venv"; if [ ! -x "$V/bin/python" ]; then ` + setup + `; fi; exec "$V/bin/python" ` + entry
 	}
 	return cmdLine, web, nil
+}
+
+// nodeBuiltEntryFiles are the compiled-output entrypoints accepted before
+// the build that produces them has run (build script present).
+var nodeBuiltEntryFiles = []string{
+	"dist/index.js", "dist/server.js", "dist/main.js", "lib/index.js",
 }
 
 // nodeWebCrates are the npm packages whose presence in package.json marks a
@@ -686,6 +1229,17 @@ func generateNodeRun(dir string) (string, bool, error) {
 			}
 		}
 	}
+	// Build-step projects (TypeScript, Vite, Next.js): the compiled entry
+	// lives in dist/ or lib/, which does not exist until `npm run build`
+	// runs — so those candidates are accepted without the file existing,
+	// as long as the package has a build script that will produce it.
+	hasBuild := p.Scripts["build"] != ""
+	if entry == "" && hasBuild {
+		for _, c := range nodeBuiltEntryFiles {
+			entry = c
+			break
+		}
+	}
 	if entry == "" {
 		return "", false, fmt.Errorf("the repository is a Node.js project without a recognizable " +
 			"entrypoint (looked for scripts.start, bin and main in package.json, and server.js, " +
@@ -715,11 +1269,34 @@ func generateNodeRun(dir string) (string, bool, error) {
 	if entry == "start" {
 		run = "npm start"
 	}
+	// Built entries (and `npm start` on a project with a build script —
+	// Next.js's start needs a production build in place) get a build step:
+	// for dist/lib entries it runs when the output file is missing (so
+	// re-imports that kept node_modules still rebuild after the sources
+	// were replaced), otherwise it piggybacks on the fresh-install branch.
+	builtEntry := strings.HasPrefix(entry, "dist/") || strings.HasPrefix(entry, "lib/")
+	needBuild := hasBuild && (builtEntry || entry == "start" || fileExists(filepath.Join(dir, "tsconfig.json")))
 	var cmdLine string
 	if runtime.GOOS == "windows" {
-		cmdLine = `if not exist node_modules npm install --omit=dev & ` + run
+		install := `if not exist node_modules npm install --omit=dev`
+		switch {
+		case needBuild && builtEntry:
+			cmdLine = install + ` & if not exist ` + entry + ` npm run build & ` + run
+		case needBuild:
+			cmdLine = `if not exist node_modules (` + install + ` & npm run build) & ` + run
+		default:
+			cmdLine = install + ` & ` + run
+		}
 	} else {
-		cmdLine = `if [ ! -d node_modules ]; then npm install --omit=dev; fi; exec ` + run
+		install := `if [ ! -d node_modules ]; then npm install --omit=dev; fi`
+		switch {
+		case needBuild && builtEntry:
+			cmdLine = install + `; if [ ! -f ` + entry + ` ]; then npm run build; fi; exec ` + run
+		case needBuild:
+			cmdLine = `if [ ! -d node_modules ]; then npm install --omit=dev && npm run build; fi; exec ` + run
+		default:
+			cmdLine = install + `; exec ` + run
+		}
 	}
 	return cmdLine, web, nil
 }
@@ -754,12 +1331,17 @@ func copyComposeEnv(dir string) {
 
 // repoIconCandidates are the conventional places an icon hides in a
 // repository, in priority order. Only well-named files are used — a random
-// root screenshot would make a worse tile than a generated letter.
+// root screenshot would make a worse tile than a generated letter. .ico
+// candidates sit last: the dashboard's general icon lookup serves them,
+// but a PNG/SVG of the same mark renders better.
 var repoIconCandidates = []string{
 	"icon.png", "logo.png", "logo.svg", "icon.svg", "favicon.png",
-	"assets/icon.png", "assets/logo.png", "assets/logo.svg",
+	"assets/icon.png", "assets/icon.svg", "assets/logo.png", "assets/logo.svg",
 	"docs/icon.png", "docs/logo.png", "images/logo.png", "images/icon.png",
 	".github/logo.png", ".github/logo.svg", "resources/icon.png", "res/icon.png",
+	"src-tauri/icons/icon.png", "public/favicon.png", "public/logo.png",
+	"static/favicon.png", "static/logo.png", "web/logo.png",
+	"favicon.ico", "assets/favicon.ico", "assets/icon.ico",
 }
 
 // ensureAppIcon gives an imported folder an icon: an existing icon.png/svg
@@ -772,13 +1354,19 @@ func ensureAppIcon(dir, name string) error {
 			return nil
 		}
 	}
+	if fileExists(filepath.Join(dir, "icon.ico")) {
+		return nil // the general icon lookup serves .ico too
+	}
 	if src := findRepoIcon(dir); src != "" {
 		if data, err := os.ReadFile(src); err == nil {
-			dest := "icon.png"
-			if strings.EqualFold(filepath.Ext(src), ".svg") {
-				dest = "icon.svg"
+			switch strings.ToLower(filepath.Ext(src)) {
+			case ".svg":
+				return os.WriteFile(filepath.Join(dir, "icon.svg"), data, 0o644)
+			case ".ico":
+				return os.WriteFile(filepath.Join(dir, "icon.ico"), data, 0o644)
+			default:
+				return os.WriteFile(filepath.Join(dir, "icon.png"), data, 0o644)
 			}
-			return os.WriteFile(filepath.Join(dir, dest), data, 0o644)
 		}
 	}
 	return generateIconSVG(dir, name)

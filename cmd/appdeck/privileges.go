@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // validPrivileges is the closed set of privilege names the launcher knows.
@@ -284,6 +285,11 @@ type launcherSettings struct {
 	// restores close-to-quit; Windows and Linux take it on their next
 	// launch. --no-tray still wins for a single launch.
 	TrayIcon *bool `json:"trayIcon,omitempty"`
+	// AppLogRetentionDays and LauncherLogRetentionDays control how many days
+	// of rotated logs to keep (0 = keep forever, 1–365 = days; nil keeps the
+	// 7-day default).
+	AppLogRetentionDays      *int `json:"appLogRetentionDays,omitempty"`
+	LauncherLogRetentionDays *int `json:"launcherLogRetentionDays,omitempty"`
 }
 
 // normalizeUpdateChannel collapses the channel to the two known values —
@@ -351,6 +357,7 @@ func (s *Server) loadLauncherSettings() launcherSettings {
 	settingsTrayIcon.Store(out.TrayIcon == nil || *out.TrayIcon)
 	resolveLimits(out.ImportBodyBytes, out.ImportExpandBytes, out.ImportHTMLBytes)
 	resolveStartWait(out.StartWaitSeconds)
+	resolveLogRetention(out.AppLogRetentionDays, out.LauncherLogRetentionDays)
 	return out
 }
 
@@ -371,6 +378,7 @@ func (s *Server) saveLauncherSettings(in launcherSettings) {
 	settingsTrayIcon.Store(in.TrayIcon == nil || *in.TrayIcon)
 	resolveLimits(in.ImportBodyBytes, in.ImportExpandBytes, in.ImportHTMLBytes)
 	resolveStartWait(in.StartWaitSeconds)
+	resolveLogRetention(in.AppLogRetentionDays, in.LauncherLogRetentionDays)
 }
 
 // serveLauncherSettings answers GET/POST /api/launcher-settings. Writes are
@@ -395,19 +403,21 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 	// Patch semantics: only the fields the client actually sent change —
 	// a menu toggle must not wipe the saved update channel.
 	var patch struct {
-		DashboardLoopback *bool   `json:"dashboardLoopback"`
-		HideAppsInventory *bool   `json:"hideAppsInventory"`
-		VirusTotalKey     *string `json:"virusTotalKey"`
-		UpdateChannel     *string `json:"updateChannel"`
-		DownloadDir       *string `json:"downloadDir"`
-		DownloadAsk       *bool   `json:"downloadAsk"`
-		LaunchAtLogin     *bool   `json:"launchAtLogin"`
-		TrayIcon          *bool   `json:"trayIcon"`
-		ImportBodyBytes   *int64  `json:"importBodyBytes"`
-		ImportExpandBytes *int64  `json:"importExpandBytes"`
-		ImportHTMLBytes   *int64  `json:"importHTMLBytes"`
-		StartWaitSeconds  *int    `json:"startWaitSeconds"`
-		DashboardPort     *int    `json:"dashboardPort"`
+		DashboardLoopback        *bool   `json:"dashboardLoopback"`
+		HideAppsInventory        *bool   `json:"hideAppsInventory"`
+		VirusTotalKey            *string `json:"virusTotalKey"`
+		UpdateChannel            *string `json:"updateChannel"`
+		DownloadDir              *string `json:"downloadDir"`
+		DownloadAsk              *bool   `json:"downloadAsk"`
+		LaunchAtLogin            *bool   `json:"launchAtLogin"`
+		TrayIcon                 *bool   `json:"trayIcon"`
+		ImportBodyBytes          *int64  `json:"importBodyBytes"`
+		ImportExpandBytes        *int64  `json:"importExpandBytes"`
+		ImportHTMLBytes          *int64  `json:"importHTMLBytes"`
+		StartWaitSeconds         *int    `json:"startWaitSeconds"`
+		DashboardPort            *int    `json:"dashboardPort"`
+		AppLogRetentionDays      *int    `json:"appLogRetentionDays"`
+		LauncherLogRetentionDays *int    `json:"launcherLogRetentionDays"`
 	}
 	readBodyInto(r, &patch)
 	req := s.loadLauncherSettings()
@@ -450,6 +460,24 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.StartWaitSeconds = patch.StartWaitSeconds
+	}
+	if patch.AppLogRetentionDays != nil {
+		if *patch.AppLogRetentionDays < 0 || *patch.AppLogRetentionDays > maxLogRetentionDays {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("appLogRetentionDays %d invalid — use 0–%d",
+					*patch.AppLogRetentionDays, maxLogRetentionDays)})
+			return
+		}
+		req.AppLogRetentionDays = patch.AppLogRetentionDays
+	}
+	if patch.LauncherLogRetentionDays != nil {
+		if *patch.LauncherLogRetentionDays < 0 || *patch.LauncherLogRetentionDays > maxLogRetentionDays {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("launcherLogRetentionDays %d invalid — use 0–%d",
+					*patch.LauncherLogRetentionDays, maxLogRetentionDays)})
+			return
+		}
+		req.LauncherLogRetentionDays = patch.LauncherLogRetentionDays
 	}
 	if patch.DashboardPort != nil {
 		p := *patch.DashboardPort
@@ -497,6 +525,9 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 	if patch.TrayIcon != nil {
 		applyTraySetting(*patch.TrayIcon)
 	}
+	if patch.AppLogRetentionDays != nil || patch.LauncherLogRetentionDays != nil {
+		s.pruneAllLogs(time.Now())
+	}
 	note := "saved"
 	switch {
 	case patch.HideAppsInventory != nil:
@@ -528,6 +559,22 @@ func (s *Server) serveLauncherSettings(w http.ResponseWriter, r *http.Request) {
 	case patch.StartWaitSeconds != nil:
 		if req.StartWaitSeconds != nil {
 			note = fmt.Sprintf("app start timeout set to %d s", *req.StartWaitSeconds)
+		}
+	case patch.AppLogRetentionDays != nil:
+		if req.AppLogRetentionDays != nil {
+			if *req.AppLogRetentionDays == 0 {
+				note = "app logs will be kept forever"
+			} else {
+				note = fmt.Sprintf("app logs kept for %d day(s)", *req.AppLogRetentionDays)
+			}
+		}
+	case patch.LauncherLogRetentionDays != nil:
+		if req.LauncherLogRetentionDays != nil {
+			if *req.LauncherLogRetentionDays == 0 {
+				note = "AppDeck logs will be kept forever"
+			} else {
+				note = fmt.Sprintf("AppDeck logs kept for %d day(s)", *req.LauncherLogRetentionDays)
+			}
 		}
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "note": note, "settings": req})

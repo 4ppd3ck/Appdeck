@@ -42,6 +42,11 @@ type jobLog struct {
 	// origin is the ?url= the import was started from, kept so the success
 	// tail can stamp it into the installed manifest (update-from-origin).
 	origin string
+	// version is what this import installed — a release tag (prebuilt path)
+	// or the cloned commit's short SHA (source path) — stamped into the
+	// installed manifest alongside origin so the card can show and compare
+	// it on a later re-import.
+	version string
 	// startedAt is when the job was created; the jobs list sorts by it.
 	startedAt time.Time
 	// stall is the no-progress limit: when no log line arrives for this
@@ -105,6 +110,26 @@ func (j *jobLog) originURL() string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.origin
+}
+
+// setVersion records what this import installs (release tag or commit SHA).
+func (j *jobLog) setVersion(version string) {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	j.version = strings.TrimSpace(version)
+	j.mu.Unlock()
+}
+
+// versionInstalled returns the recorded version ("" when none); nil-safe.
+func (j *jobLog) versionInstalled() string {
+	if j == nil {
+		return ""
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.version
 }
 
 // info reports the job's identity for the dashboard's jobs list.

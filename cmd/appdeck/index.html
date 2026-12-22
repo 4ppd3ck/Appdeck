@@ -409,6 +409,18 @@
             <input type="number" id="menu-start-wait" class="filter" min="5" max="180" style="width:74px" inputmode="numeric">
             <span class="srow-val">s</span>
           </label>
+          <label class="srow" for="menu-app-log-days" title="How many days of rotated per-app logs to keep">
+            <span class="mi-ic" data-ic="logs"></span>
+            <span class="srow-copy"><span class="srow-t">App log retention</span><span class="srow-hint">How many days of rotated per-app logs to keep under <code>logs/&lt;app-id&gt;/</code> (0 = keep forever; default 7).</span></span>
+            <input type="number" id="menu-app-log-days" class="filter" min="0" max="365" style="width:74px" inputmode="numeric">
+            <span class="srow-val">d</span>
+          </label>
+          <label class="srow" for="menu-launcher-log-days" title="How many days of AppDeck launcher and import logs to keep">
+            <span class="mi-ic" data-ic="logs"></span>
+            <span class="srow-copy"><span class="srow-t">AppDeck log retention</span><span class="srow-hint">How many days of <code>appdeck.log</code> and <code>imports.log</code> archives to keep (0 = keep forever; default 7). Rotates daily and past 8 MB.</span></span>
+            <input type="number" id="menu-launcher-log-days" class="filter" min="0" max="365" style="width:74px" inputmode="numeric">
+            <span class="srow-val">d</span>
+          </label>
           <button class="srow" id="menu-storage" title="Storage location">
             <span class="mi-ic" data-ic="disk"></span>
             <span class="srow-copy"><span class="srow-t">Storage location…</span><span class="srow-hint">Move the whole app data set to a different drive/volume, while keeping the old copy until you delete it.</span></span>

@@ -571,3 +571,172 @@ func TestGenerateManifestMarksMCPPackageAsCli(t *testing.T) {
 		t.Error("CLI apps ride the desktop lifecycle (PID liveness, no port)")
 	}
 }
+
+func TestNestedAppDir(t *testing.T) {
+	root := t.TempDir()
+	// A monorepo: the root carries only a README, the app lives in
+	// server/ (a Go module) beside unrelated folders.
+	for _, d := range []string{"server", "scripts", "node_modules/app", ".hidden/app"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# monorepo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "server", "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub, rank := nestedAppDir(root)
+	if sub == "" || filepath.Base(sub) != "server" {
+		t.Fatalf("nestedAppDir = %q, want the server/ folder", sub)
+	}
+	if rank != layoutRank(filepath.Join(root, "server")) {
+		t.Errorf("rank mismatch: %d", rank)
+	}
+	if rank < layoutRank(root) {
+		// layoutRank(root) is -1 (no layout): the nested candidate wins.
+		if rank != 3 {
+			t.Errorf("go.mod rank = %d, want 3", rank)
+		}
+	}
+	// Excluded folders are never candidates even when they hold a manifest.
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "app", "package.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if sub2, _ := nestedAppDir(root); filepath.Base(sub2) == "app" {
+		t.Error("node_modules must never be picked as the app folder")
+	}
+}
+
+func TestLayoutRankPrefersManifest(t *testing.T) {
+	root := t.TempDir()
+	// Root is itself a Node project; a nested Go module must not win.
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(root, "server")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if sub, _ := nestedAppDir(root); sub == "" || filepath.Base(sub) != "server" {
+		t.Fatalf("nestedAppDir = %q, want the server/ candidate", sub)
+	}
+	// The import only consults it when the root has no layout at all.
+	if layoutRank(root) == -1 {
+		t.Error("a root package.json is a runnable layout")
+	}
+}
+
+func TestGenerateAppManifestNodeBuildStep(t *testing.T) {
+	dir := t.TempDir()
+	// TypeScript/Vite shape: the compiled entry lives in dist/, which only
+	// `npm run build` produces — accepted with a build step appended.
+	pkg := `{"name":"web","scripts":{"start":"node dist/index.js","build":"vite build"},"devDependencies":{"vite":"^5"}}`
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmdLine, web, err := generateNodeRun(dir)
+	if err != nil {
+		t.Fatalf("generateNodeRun: %v", err)
+	}
+	if !strings.Contains(cmdLine, "npm run build") {
+		t.Errorf("cmd %q must carry a build step", cmdLine)
+	}
+	// scripts.start wins as the entry; the build step ahead of it is what
+	// produces the dist/ output that start needs.
+	if !strings.Contains(cmdLine, "npm start") {
+		t.Errorf("cmd %q must run the author's start script", cmdLine)
+	}
+	if web {
+		t.Error("vite alone is not a web-framework dependency in this heuristic")
+	}
+}
+
+func TestMineProjectMetadata(t *testing.T) {
+	dir := t.TempDir()
+	readme := "# Fancy App\n\n![ci](https://example.com/badge.svg) [![docs](https://example.com/d.svg)](https://example.com)\n\nThis app does something useful and worth describing.\n\n## Install\n\n```sh\nmake install\n```\n"
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"fancy","version":"2.1.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	desc, version := mineProjectMetadata(dir)
+	if !strings.Contains(desc, "This app does something useful") || strings.Contains(desc, "badge.svg") {
+		t.Errorf("desc = %q; want the prose paragraph without the badge row", desc)
+	}
+	if version != "2.1.0" {
+		t.Errorf("version = %q, want 2.1.0", version)
+	}
+}
+
+func TestGoVersionParts(t *testing.T) {
+	cases := []struct {
+		in  string
+		maj int
+		min int
+		ok  bool
+	}{
+		{"1.24.3", 1, 24, true},
+		{"go1.22.1", 1, 22, true},
+		{"1.21", 1, 21, true},
+		{"garbage", 0, 0, false},
+		{"", 0, 0, false},
+	}
+	for _, c := range cases {
+		got, ok := goVersionParts(c.in)
+		if ok != c.ok || got != [2]int{c.maj, c.min} {
+			t.Errorf("goVersionParts(%q) = %v,%v; want %v,%v", c.in, got, ok, [2]int{c.maj, c.min}, c.ok)
+		}
+	}
+}
+
+func TestGenerateAppManifestRubyAndDotnet(t *testing.T) {
+	ruby := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ruby, "Gemfile"), []byte("source 'https://rubygems.org'\ngem 'sinatra'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ruby, "main.rb"), []byte("puts 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := generateAppManifest(ruby, "gemapp"); err != nil {
+		t.Fatalf("ruby generateAppManifest: %v", err)
+	}
+	a, err := loadAppManifest(ruby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(a.Cmd, "bundle") || !strings.Contains(a.Cmd, "main.rb") {
+		t.Errorf("ruby cmd = %q", a.Cmd)
+	}
+	if a.Desktop {
+		t.Error("a sinatra Gemfile should generate a web card")
+	}
+
+	dotnet := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dotnet, "App.csproj"),
+		[]byte("<Project><ItemGroup><PackageReference Include=\"Microsoft.AspNetCore.App\" /></ItemGroup></Project>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := generateAppManifest(dotnet, "dotnetapp"); err != nil {
+		t.Fatalf("dotnet generateAppManifest: %v", err)
+	}
+	a, err = loadAppManifest(dotnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Cmd != "dotnet run" || a.Desktop {
+		t.Errorf("asp.net project: cmd = %q, desktop = %v; want dotnet run / web", a.Cmd, a.Desktop)
+	}
+}
+
+func TestFetchBestReleaseUnknownHost(t *testing.T) {
+	src := gitSource{cloneURL: "https://example.com/a/b.git", host: "", owner: "", repo: "b"}
+	if rel, err := fetchBestRelease(src); rel != nil || err != nil {
+		t.Errorf("fetchBestRelease on an unknown host = %v, %v; want nil, nil", rel, err)
+	}
+}

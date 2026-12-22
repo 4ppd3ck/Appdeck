@@ -44,7 +44,7 @@ const SETTINGS_SECTIONS = {
   import:      { donor: "import-overlay",     label: "Import app", sub: "Add an app from a file, folder or URL." },
   downloads:   { donor: "deck-overlay",       groups: ["downloads"], label: "Downloads", sub: "Choose where downloads go and when to ask.", load: () => refreshDownloadSettings() },
   privacy:     { donor: "deck-overlay",       groups: ["privacy"], label: "Network & privacy", sub: "Choose what the dashboard exposes on your network.", load: () => api("/api/launcher-settings").then(cur => { updateLanMenuItem(cur); updateAppsVisibilityItem(cur); if ($("#setting-port")) $("#setting-port").value = cur.dashboardPort || 9090; }).catch(() => {}) },
-  startup:     { donor: "deck-overlay",       groups: ["startup"], label: "Startup & storage", sub: "Set launch behavior, app startup timing and storage.", load: () => { refreshLoginItem(); refreshStartWait(); } },
+  startup:     { donor: "deck-overlay",       groups: ["startup"], label: "Startup & storage", sub: "Set launch behavior, app startup timing and storage.", load: () => { refreshLoginItem(); refreshStartWait(); refreshLogRetention(); } },
   backup:      { donor: "deck-overlay",       groups: ["backup"], label: "Backup & recovery", sub: "Export, import and recover your deck.", load: () => refreshRemovedApps() },
   appearance:  { donor: "theme-overlay",      label: "Theme packs",  sub: "Choose a theme, accent color and ambient appearance.",
                  load: () => loadThemePacks() },
@@ -332,5 +332,33 @@ function sparkle(id) {
   void el.offsetWidth; // restart the animation even on quick restarts
   el.classList.add("just-ready");
   setTimeout(() => el.classList.remove("just-ready"), 1800);
+}
+
+// ---- Log retention settings -------------------------------------------------
+async function refreshLogRetention() {
+  let s = {};
+  try { s = await api("/api/launcher-settings"); } catch { return; }
+  const appIn = document.getElementById("menu-app-log-days");
+  if (appIn && document.activeElement !== appIn) {
+    appIn.value = s.appLogRetentionDays != null ? s.appLogRetentionDays : 7;
+  }
+  const lnchIn = document.getElementById("menu-launcher-log-days");
+  if (lnchIn && document.activeElement !== lnchIn) {
+    lnchIn.value = s.launcherLogRetentionDays != null ? s.launcherLogRetentionDays : 7;
+  }
+}
+for (const [id, key] of [["menu-app-log-days", "appLogRetentionDays"], ["menu-launcher-log-days", "launcherLogRetentionDays"]]) {
+  const el = document.getElementById(id);
+  if (!el) continue;
+  el.addEventListener("change", async () => {
+    const n = parseInt(el.value, 10);
+    if (!Number.isFinite(n)) { refreshLogRetention(); return; }
+    try {
+      const res = await api("/api/launcher-settings", { [key]: n });
+      if (res.ok === false) { toast(res.error || "Could not save log retention", "err"); }
+      else { toast(res.note || "Saved", "ok"); }
+    } catch (e) { toast(`Could not change it: ${e.message}`, "err"); }
+    refreshLogRetention();
+  });
 }
 

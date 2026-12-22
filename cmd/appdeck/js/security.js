@@ -186,25 +186,13 @@ const readCachedUpdate = () => {
     return info && typeof info === "object" ? info : null;
   } catch { return null; }
 };
-const clearCachedUpdate = () => {
-  try {
-    localStorage.removeItem(updateCheckResultKey);
-    localStorage.removeItem(updateCheckTimeKey);
-  } catch {}
-};
-const isCachedUpdateStale = (info, version, release) => {
-  if (!info || info.upToDate) return false;
-  if (version && version !== "dev" && info.current && info.current !== version) return true;
-  if (release && info.tag && info.tag === release) return true;
-  return false;
-};
 const applyUpdateBadge = (info) => {
   const badge = $("#sb-update-badge"), button = $("#sb-update");
   const available = !!(info && info.found && info.asset && !info.upToDate);
   badge.hidden = !available;
   button.title = available ? `Update available: ${info.tag}` : "Update AppDeck launcher";
   button.setAttribute("aria-label", available ? `Update launcher; version ${info.tag} available` : "Update launcher");
-  if (!info || !info.error) updateBannerState.check = info || null;
+  if (info && !info.error) updateBannerState.check = info;
   renderUpdateBanner();
 };
 const saveUpdateCheck = (info) => {
@@ -302,8 +290,6 @@ const commitStagedUpdate = async (button, restart = false) => {
       $("#update-filename").textContent = "";
     }
     resetStagedUpdate();
-    clearCachedUpdate();
-    updateBannerState.check = null;
     updateBannerState.pending = result.pendingRelease || updateBannerState.pending;
     renderUpdateBanner();
     if (result.restarting) {
@@ -396,15 +382,8 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     let h = null;
     try { h = await api("/api/health"); } catch { return; /* launcher down — nothing to show */ }
     if (!h) return;
-    if (h.version) hostVersion = h.version;
     if (h.started) hostStarted = h.started;
     if (h.release) hostRelease = h.release;
-    const staleCheck = updateBannerState.check || readCachedUpdate();
-    if (isCachedUpdateStale(staleCheck, h.version || hostVersion, h.release || hostRelease)) {
-      clearCachedUpdate();
-      applyUpdateBadge(null);
-      if (updateCheckInput && updateCheckInput.checked) void checkLauncherUpdates(true);
-    }
     updateBannerState.pending = h.pendingRelease || "";
     updateBannerState.running = h.release || "";
     renderUpdateBanner();

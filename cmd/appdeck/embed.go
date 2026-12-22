@@ -338,10 +338,35 @@ func extractOneApp(dataDir string, src fs.FS, a *App) error {
 	if err := extractTree(src, "embedded/assets/"+a.ID, appDir, true); err != nil {
 		return fmt.Errorf("extract assets: %w", err)
 	}
+	// If the packaged Go binary embeds its own web UI (no index.html in
+	// embedded/assets/<id>), remove any stale web assets left on disk from an
+	// earlier import or older build so the app's serveFile doesn't prefer
+	// outdated on-disk files over the binary's updated embed.FS.
+	if a.Binary != "" {
+		if _, err := fs.Stat(src, "embedded/assets/"+a.ID+"/index.html"); err != nil {
+			pruneStaleWebAssets(appDir, src, "embedded/assets/"+a.ID)
+		}
+	}
 	if err := writeAppManifest(a, appDir); err != nil {
 		return fmt.Errorf("manifest: %w", err)
 	}
 	return nil
+}
+
+// pruneStaleWebAssets removes leftover web UI files (index.html and standard
+// static dirs) from appDir when the packaged binary embeds its own UI and no
+// longer ships those files in embedded/assets/<id>.
+func pruneStaleWebAssets(appDir string, src fs.FS, assetRoot string) {
+	if _, err := os.Stat(filepath.Join(appDir, "index.html")); err != nil {
+		return
+	}
+	_ = os.Remove(filepath.Join(appDir, "index.html"))
+	for _, dir := range []string{"css", "js", "web", "static", "templates", "ui", "assets", "dist"} {
+		if _, err := fs.Stat(src, assetRoot+"/"+dir); err == nil {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(appDir, dir))
+	}
 }
 
 // writeAppManifest materializes the registry entry as the app folder's

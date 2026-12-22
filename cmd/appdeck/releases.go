@@ -74,6 +74,163 @@ func fetchBestGitHubRelease(owner, repo string) (*ghReleaseInfo, error) {
 	return nil, err
 }
 
+// fetchBestRelease returns the release to source a prebuilt from for the
+// source's forge: GitHub (fetchBestGitHubRelease, with its rate-limit
+// fallbacks), GitLab, Codeberg (a Gitea instance) and Bitbucket. Hosts
+// without a usable release API — and unrecognized hosts — return (nil, nil)
+// so the import falls through to the clone path with its hint.
+func fetchBestRelease(src gitSource) (*ghReleaseInfo, error) {
+	switch src.host {
+	case "github.com":
+		return fetchBestGitHubRelease(src.owner, src.repo)
+	case "gitlab.com":
+		return fetchGitLabRelease(src.owner, src.repo)
+	case "codeberg.org":
+		return fetchGiteaRelease(src.host, src.owner, src.repo)
+	case "bitbucket.org":
+		return fetchBitbucketRelease(src.owner, src.repo)
+	}
+	return nil, nil
+}
+
+// fetchGitLabRelease reads a GitLab release list
+// (/api/v4/projects/<owner>%2F<repo>/releases) into the shared shape: the
+// uploaded binary links become assets (the auto-generated source archives
+// are skipped — the ranking rejects archives without runnable binaries
+// anyway, but naming only links keeps the pick predictable).
+func fetchGitLabRelease(owner, repo string) (*ghReleaseInfo, error) {
+	project := url.PathEscape(owner) + "%2F" + url.PathEscape(repo)
+	req, err := http.NewRequest(http.MethodGet,
+		"https://gitlab.com/api/v4/projects/"+project+"/releases?per_page=5", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "AppDeck")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("gitlab api: HTTP %d", resp.StatusCode)
+	}
+	var releases []struct {
+		TagName     string `json:"tag_name"`
+		Description string `json:"description"`
+		Assets      struct {
+			Links []struct {
+				Name string `json:"name"`
+				URL  string `json:"direct_asset_url"`
+			} `json:"links"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&releases); err != nil {
+		return nil, err
+	}
+	if len(releases) == 0 {
+		return nil, nil
+	}
+	r := releases[0]
+	info := &ghReleaseInfo{Tag: r.TagName, Body: r.Description}
+	for _, l := range r.Assets.Links {
+		info.Assets = append(info.Assets, releaseAsset{Name: l.Name, URL: l.URL})
+	}
+	if len(usableAssets(info.Assets)) == 0 {
+		return nil, nil // a release without uploaded binaries cannot install
+	}
+	return info, nil
+}
+
+// fetchGiteaRelease reads a Gitea release list (Codeberg and any other
+// Gitea instance): /api/v1/repos/<owner>/<repo>/releases?limit=5, whose
+// shape already matches the shared one closely.
+func fetchGiteaRelease(host, owner, repo string) (*ghReleaseInfo, error) {
+	req, err := http.NewRequest(http.MethodGet,
+		"https://"+host+"/api/v1/repos/"+owner+"/"+repo+"/releases?limit=5", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "AppDeck")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("gitea api: HTTP %d", resp.StatusCode)
+	}
+	var releases []struct {
+		TagName string `json:"tag_name"`
+		Body    string `json:"body"`
+		Assets  []struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&releases); err != nil {
+		return nil, err
+	}
+	for _, r := range releases {
+		info := &ghReleaseInfo{Tag: r.TagName, Body: r.Body}
+		for _, a := range r.Assets {
+			info.Assets = append(info.Assets, releaseAsset{Name: a.Name, URL: a.URL})
+		}
+		if len(usableAssets(info.Assets)) > 0 {
+			return info, nil // the newest release that ships binaries
+		}
+	}
+	return nil, nil
+}
+
+// fetchBitbucketRelease wraps the Bitbucket downloads endpoint
+// (/2.0/repositories/<owner>/<repo>/downloads) into the shared shape.
+// Bitbucket has no release objects — the downloads page is a flat file
+// list — so everything becomes one pseudo-release: the ranking still
+// picks the file matching this platform, which is the best the API offers.
+func fetchBitbucketRelease(owner, repo string) (*ghReleaseInfo, error) {
+	req, err := http.NewRequest(http.MethodGet,
+		"https://api.bitbucket.org/2.0/repositories/"+owner+"/"+repo+"/downloads?pagelen=100", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "AppDeck")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("bitbucket api: HTTP %d", resp.StatusCode)
+	}
+	var listing struct {
+		Values []struct {
+			Name string `json:"name"`
+			Href string `json:"href"`
+			Size int64  `json:"size"`
+		} `json:"values"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&listing); err != nil {
+		return nil, err
+	}
+	info := &ghReleaseInfo{}
+	for _, f := range listing.Values {
+		info.Assets = append(info.Assets, releaseAsset{Name: f.Name, URL: f.Href, Size: f.Size})
+	}
+	if len(usableAssets(info.Assets)) == 0 {
+		return nil, nil
+	}
+	return info, nil
+}
+
 // fetchGitHubReleaseAPI reads the latest release, with a fallback to the
 // listing (releases/latest 404s for repositories whose newest release is a
 // prerelease).

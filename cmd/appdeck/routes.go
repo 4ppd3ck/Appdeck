@@ -819,6 +819,35 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		// Loopback only — the compromise-response button must not be
 		// reachable by whatever the caller is worried about.
 		s.serveTLSRegenerate(w, r)
+	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/api/tab/open":
+		if !fromLocalMachine(r) {
+			s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "tab open is only allowed from this computer"})
+			return
+		}
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		if id == "" && r.Method == http.MethodPost {
+			var req struct {
+				ID string `json:"id"`
+			}
+			readBodyInto(r, &req)
+			id = strings.TrimSpace(req.ID)
+		}
+		app := s.appByID(id)
+		if app == nil {
+			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown id"})
+			return
+		}
+		if trayShowDashboard != nil {
+			trayShowDashboard()
+		}
+		payload, _ := json.Marshal(map[string]string{"id": app.ID})
+		s.busPublish(busMessage{
+			Topic:  "deck/ui",
+			Type:   "open-tab",
+			Source: "launcher",
+			Data:   payload,
+		})
+		s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": app.ID})
 	case r.Method == http.MethodPost && path == "/api/show":
 		// Bring a running desktop app's window to the front — the desktop
 		// equivalent of Open. Loopback only.

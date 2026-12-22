@@ -160,7 +160,7 @@ func TestResolveRebuildFallsBackOnBrokenSource(t *testing.T) {
 	if !fileExists(marker) {
 		t.Error("marker removed despite the failed rebuild — the retry-on-next-start promise is broken")
 	}
-	logData, rerr := os.ReadFile(filepath.Join(s.cfg.LogDir, a.ID+".log"))
+	logData, rerr := os.ReadFile(s.logPath(a))
 	if rerr != nil || !strings.Contains(string(logData), "rebuild failed") {
 		t.Errorf("rebuild failure not logged (err=%v)", rerr)
 	}

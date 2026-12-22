@@ -161,6 +161,14 @@ func plistEscape(s string) string {
 	return r.Replace(s)
 }
 
+// signingIdentityFor resolves the identity ensureTccBundle signs a wrapper
+// with. A var for one reason: the test binary replaces it with ad-hoc
+// signing (TestMain in tcc_darwin_test.go), so tests never read or create
+// identities in the developer's login keychain — a real app's name in a
+// test fixture made codesign prompt for that app's private key, and an
+// unknown one imported a throwaway certificate.
+var signingIdentityFor = ensureSigningIdentity
+
 // ensureSigningIdentity returns the codesign identity (a keychain SHA-1
 // hash) to sign this app's bundle with, creating the one-time self-signed
 // per-app certificate in the login keychain on first use.
@@ -261,7 +269,7 @@ func (s *Server) ensureTccBundle(a *App, envFile, realBinary string) (string, st
 	// The identity is resolved before the stamp check: if it was deleted and
 	// re-created (Keychain cleanup, expired cert), the hash below changes and
 	// every bundle re-signs onto the new identity on its next start.
-	identity := ensureSigningIdentity(a)
+	identity := signingIdentityFor(a)
 	bundle := filepath.Join(appDir, slugify(a.ID)+".app")
 	contents := filepath.Join(bundle, "Contents", "MacOS")
 	resources := filepath.Join(bundle, "Contents", "Resources")
@@ -284,6 +292,7 @@ func (s *Server) ensureTccBundle(a *App, envFile, realBinary string) (string, st
 	execName := slugify(a.ID) + "-bin"
 	execTarget := filepath.Join(contents, execName)
 	execPath := execTarget
+	_ = os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755)
 	shim := tccShimScript(envFile, appDir, execPath, s.logPath(a))
 	iconName, iconData := tccBundleIcon(a)
 	plist := tccInfoPlist(slugify(a.ID), a.Name, a.Desktop, a.Version, iconName)

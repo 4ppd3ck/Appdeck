@@ -139,3 +139,31 @@ func TestExtractAppsRemovedRecordStopsReplacement(t *testing.T) {
 		t.Error("uninstalled app was refreshed — the removal record must also stop a replacement")
 	}
 }
+
+
+func TestExtractAppsPrunesStaleWebAssetsForSelfContainedBinary(t *testing.T) {
+	dataDir := t.TempDir()
+	appDir := stageOverrideInstall(t, dataDir, "wgauge", "1.1")
+	if err := os.WriteFile(filepath.Join(appDir, "index.html"), []byte("<html>stale</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(appDir, "js"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "js", "app.js"), []byte("// stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	selfContained := fstest.MapFS{
+		"embedded/bin/wgauge": &fstest.MapFile{Data: []byte("new binary")},
+	}
+	if err := extractApps(dataDir, selfContained, []*App{payloadApp("wgauge", "1.2")}); err != nil {
+		t.Fatalf("extractApps: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "index.html")); !os.IsNotExist(err) {
+		t.Error("stale index.html survived — would shadow binary's embedded UI")
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "js")); !os.IsNotExist(err) {
+		t.Error("stale js/ survived — would shadow binary's embedded UI")
+	}
+}

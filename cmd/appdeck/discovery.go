@@ -456,7 +456,20 @@ func goHTTPEntrypoint(dir string) bool {
 			}
 		}
 	}
+	// Multi-package modules whose main lives outside cmd/ — server/main.go,
+	// app/main.go — speak for the whole module too (test files excluded:
+	// _test.go routinely imports net/http without the app serving anything).
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() && !skipNestedDir(entry.Name()) {
+				candidates = append(candidates, filepath.Join(dir, entry.Name(), "main.go"))
+			}
+		}
+	}
 	for _, path := range candidates {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue

@@ -426,6 +426,21 @@ window.__appdeckDockURL = (rawUrl) => {
   openInWindowTab(app);
 };
 
+// Focus/open an app tab when a background app notification asks AppDeck to
+// bring that app to the front (e.g. clicking a wHawk desktop alert).
+(() => {
+  if (typeof EventSource === "undefined") return;
+  const es = new EventSource("/api/bus/events?topics=deck/ui");
+  es.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type !== "open-tab" || !msg.data?.id) return;
+      const app = apps.find(a => a.id === msg.data.id) || openTabs.find(t => t.id === msg.data.id);
+      if (app) openInWindowTab(app);
+    } catch {}
+  };
+})();
+
 // Drag the pill anywhere and it stays there (saved per browser). A plain
 // click still returns to the open tabs; double-click resets the position.
 let pillDragged = false;

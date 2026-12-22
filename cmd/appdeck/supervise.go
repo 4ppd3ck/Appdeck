@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -109,9 +108,10 @@ func (s *Server) startAppLocked(a *App) *actionResp {
 		}
 		return &actionResp{OK: true, AlreadyRunning: true}
 	}
-	if err := os.MkdirAll(s.cfg.LogDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755); err != nil {
 		return &actionResp{OK: false, Error: err.Error()}
 	}
+	s.prepareAppLog(a)
 	logFile, err := os.OpenFile(s.logPath(a), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return &actionResp{OK: false, Error: err.Error()}
@@ -303,9 +303,10 @@ func (s *Server) startDesktopApp(a *App) *actionResp {
 	if pid := loadState(s.cfg.StateFile)[a.ID].PID; pid != 0 && pidAlive(pid) {
 		return &actionResp{OK: true, AlreadyRunning: true}
 	}
-	if err := os.MkdirAll(s.cfg.LogDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755); err != nil {
 		return &actionResp{OK: false, Error: err.Error()}
 	}
+	s.prepareAppLog(a)
 	logFile, err := os.OpenFile(s.logPath(a), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return &actionResp{OK: false, Error: err.Error()}
@@ -510,9 +511,10 @@ func (s *Server) startHostedStatic(a *App) *actionResp {
 	if err != nil {
 		return &actionResp{OK: false, Error: err.Error()}
 	}
-	if err := os.MkdirAll(s.cfg.LogDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755); err != nil {
 		return &actionResp{OK: false, Error: err.Error()}
 	}
+	s.prepareAppLog(a)
 	if logFile, err := os.OpenFile(s.logPath(a), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644); err == nil {
 		fmt.Fprintf(logFile, "\n===== started %s (hosted inside launcher.exe) =====\n",
 			time.Now().Format("2006-01-02 15:04:05"))
@@ -606,6 +608,7 @@ func (s *Server) resolveAppBinary(a *App) (string, error) {
 	// Builds stream into the log only when one is actually attempted —
 	// a missing binary for a manifest without sources stays a clean error.
 	if a.Dir != "" {
+		_ = os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755)
 		if logw, lerr := os.OpenFile(s.logPath(a), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644); lerr == nil {
 			fmt.Fprintf(logw, "appdeck: no prebuilt binary found — building from source on first start (this can take minutes; live output below)\n")
 			binary3, berr := resolveBinaryLogged(s.cfg.Root, a.Binary, logw)
@@ -779,6 +782,7 @@ func (s *Server) rebuildIfImported(a *App, binary string) string {
 	// lives inside its .app bundle; the fresh build lands in the folder and
 	// the next privileged start moves it in).
 	output := buildOutputPath(filepath.Join(a.Dir, filepath.Base(a.Binary)))
+	_ = os.MkdirAll(filepath.Dir(s.logPath(a)), 0o755)
 	logw, lerr := os.OpenFile(s.logPath(a), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if lerr != nil {
 		logw = nil
@@ -1258,50 +1262,37 @@ func (s *Server) stopAppLocked(a *App) *actionResp {
 // Apps running without a state entry (started outside the launcher) survive.
 func (s *Server) killAllApps() {
 	st := loadState(s.cfg.StateFile)
-	var targets []*App
 	for _, a := range s.appsList() {
-		if _, ours := st[a.ID]; ours {
-			targets = append(targets, a)
+		if _, ours := st[a.ID]; !ours {
+			continue
 		}
-	}
-	if len(targets) == 0 {
-		return
-	}
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		errs []string
-	)
-	for _, a := range targets {
-		wg.Add(1)
-		go func(app *App) {
-			defer wg.Done()
-			if res := s.stopApp(app); !res.OK {
-				mu.Lock()
-				errs = append(errs, fmt.Sprintf("  ! could not stop %s: %s\n", app.Name, res.Error))
-				mu.Unlock()
-			}
-		}(a)
-	}
-	wg.Wait()
-	for _, msg := range errs {
-		fmt.Print(msg)
+		if res := s.stopApp(a); !res.OK {
+			fmt.Printf("  ! could not stop %s: %s\n", a.Name, res.Error)
+		}
 	}
 }
 
 // tailLog returns the last `lines` lines of the app's log ([] when missing).
 func (s *Server) tailLog(a *App, lines int) []string {
+	var all []string
 	data, err := os.ReadFile(s.logPath(a))
-	if err != nil {
-		return []string{}
+	if err == nil {
+		// Windows privileged starts split stderr into a sibling file (the
+		// elevated PowerShell cannot merge two streams into one file); show it
+		// as part of the same log.
+		if errData, err := os.ReadFile(s.logPath(a) + ".err"); err == nil && len(errData) > 0 {
+			data = append(data, append([]byte("\n--- stderr ---\n"), errData...)...)
+		}
+		all = splitLines(strings.ToValidUTF8(string(data), "\uFFFD"))
 	}
-	// Windows privileged starts split stderr into a sibling file (the
-	// elevated PowerShell cannot merge two streams into one file); show it
-	// as part of the same log.
-	if errData, err := os.ReadFile(s.logPath(a) + ".err"); err == nil && len(errData) > 0 {
-		data = append(data, append([]byte("\n--- stderr ---\n"), errData...)...)
+	if len(all) < lines {
+		if prevPath := latestArchivedLog(filepath.Dir(s.logPath(a))); prevPath != "" {
+			if prevData, perr := os.ReadFile(prevPath); perr == nil {
+				prevLines := splitLines(strings.ToValidUTF8(string(prevData), "\uFFFD"))
+				all = append(prevLines, all...)
+			}
+		}
 	}
-	all := splitLines(strings.ToValidUTF8(string(data), "\uFFFD"))
 	if len(all) > lines {
 		all = all[len(all)-lines:]
 	}

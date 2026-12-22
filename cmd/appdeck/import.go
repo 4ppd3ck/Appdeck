@@ -443,6 +443,13 @@ func (s *Server) importDoneNote(w http.ResponseWriter, app *App, note string, jo
 	if origin := job.originURL(); origin != "" {
 		s.stampOrigin(app.ID, origin)
 	}
+	// Same for the version this import installed — a release tag (prebuilt
+	// path) or the cloned commit's short SHA (source path) — so the card
+	// shows what is installed and a later re-import can tell whether the
+	// origin moved ahead.
+	if version := job.versionInstalled(); version != "" {
+		s.stampVersion(app.ID, version)
+	}
 	// The deck just changed shape — refresh the automatic backup.
 	go s.snapshotDeck()
 	// Post-land security scan: heuristics over everything that just landed,
@@ -489,6 +496,41 @@ func (s *Server) stampOrigin(id, origin string) {
 	}
 	s.mu.Lock()
 	a.Origin = origin
+	s.mu.Unlock()
+}
+
+// stampVersion writes the installed version (release tag or commit SHA)
+// into the installed app's manifest and the in-memory copy — the same
+// map-based write stampOrigin uses, so unknown fields survive. A manifest
+// that already carries a version keeps the import's word only when it had
+// none: an author-managed version field is never overwritten.
+func (s *Server) stampVersion(id, version string) {
+	a := s.appByID(id)
+	if a == nil || a.Dir == "" {
+		return
+	}
+	path := filepath.Join(a.Dir, manifestFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return
+	}
+	if existing, _ := doc["version"].(string); strings.TrimSpace(existing) != "" {
+		return // the author manages the version — never overwritten
+	}
+	doc["version"] = version
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+		return
+	}
+	s.mu.Lock()
+	a.Version = version
 	s.mu.Unlock()
 }
 

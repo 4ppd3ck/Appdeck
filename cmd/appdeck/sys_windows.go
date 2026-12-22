@@ -9,68 +9,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
 )
-
-var (
-	ntdll                     = syscall.NewLazyDLL("ntdll.dll")
-	ntQueryInformationProcess = ntdll.NewProc("NtQueryInformationProcess")
-	kernel32DLL               = syscall.NewLazyDLL("kernel32.dll")
-	procGetExitCodeProcess    = kernel32DLL.NewProc("GetExitCodeProcess")
-)
-
-const (
-	processQueryLimitedInfo  = 0x1000
-	processCommandLineInfo   = 60 // PROCESSINFOCLASS ProcessCommandLineInformation
-	statusInfoLengthMismatch = 0xC0000004
-	stillActiveExitCode      = 259
-	errorInvalidParameter    = syscall.Errno(87)
-)
-
-// nativeCmdline reads a process's command line without spawning anything:
-// OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) — the one right even an
-// unelevated caller gets to an elevated process — then
-// NtQueryInformationProcess(ProcessCommandLineInformation). "" when the
-// process is gone, protected, or older than Windows 8.1.
-func nativeCmdline(pid int) string {
-	if pid <= 0 {
-		return ""
-	}
-	h, err := syscall.OpenProcess(processQueryLimitedInfo, false, uint32(pid))
-	if err != nil {
-		return ""
-	}
-	defer syscall.CloseHandle(h)
-	// UNICODE_STRING { USHORT Length; USHORT MaximumLength; PWSTR Buffer; }
-	size := uintptr(1024)
-	for range 4 {
-		buf := make([]byte, size)
-		var n uintptr
-		st, _, _ := ntQueryInformationProcess.Call(
-			uintptr(h), processCommandLineInfo,
-			uintptr(unsafe.Pointer(&buf[0])), size, uintptr(unsafe.Pointer(&n)))
-		if st == statusInfoLengthMismatch {
-			size += 4096
-			continue
-		}
-		if st != 0 || n < 16 {
-			return ""
-		}
-		length := *(*uint16)(unsafe.Pointer(&buf[0]))
-		ptr := *(**uint16)(unsafe.Pointer(&buf[8]))
-		if ptr == nil || length == 0 {
-			return ""
-		}
-		return strings.TrimSpace(syscall.UTF16ToString(unsafe.Slice(ptr, int(length)/2)))
-	}
-	return ""
-}
 
 // createNoWindow is subprocess.CREATE_NO_WINDOW from the Python version
 // (not exported by Go's syscall package).
@@ -166,35 +112,12 @@ func shellSafePath(p string) string {
 	return syscall.UTF16ToString(buf[:n])
 }
 
-// nativePidAlive checks whether pid is running without spawning tasklist.
-// OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) works even for elevated
-// child processes; ERROR_INVALID_PARAMETER means the PID does not exist.
-func nativePidAlive(pid int) (alive, ok bool) {
-	if pid <= 0 {
-		return false, true
-	}
-	h, err := syscall.OpenProcess(processQueryLimitedInfo, false, uint32(pid))
-	if err != nil {
-		if errors.Is(err, errorInvalidParameter) {
-			return false, true
-		}
-		return false, false
-	}
-	defer syscall.CloseHandle(h)
-	var code uint32
-	r1, _, _ := procGetExitCodeProcess.Call(uintptr(h), uintptr(unsafe.Pointer(&code)))
-	if r1 == 0 {
-		return false, false
-	}
-	return code == stillActiveExitCode, true
-}
-
-// pidAlive reports whether pid is currently alive on Windows. It uses the
-// fast native Win32 check first and falls back to `tasklist /FO CSV /NH`
-// only when OpenProcess cannot inspect the PID (e.g. access denied).
+// pidAlive mirrors Python pid_alive on Windows: scan `tasklist /FO CSV /NH`.
+// PID 0 is the System Idle Process, which tasklist happily reports as alive —
+// a stateless desktop entry must read as dead (matches the POSIX guard).
 func pidAlive(pid int) bool {
-	if alive, ok := nativePidAlive(pid); ok {
-		return alive
+	if pid <= 0 {
+		return false
 	}
 	out, err := runCommand(5*time.Second, "tasklist", "/FO", "CSV", "/NH")
 	if err != nil {
@@ -214,54 +137,11 @@ func pidAlive(pid int) bool {
 	return false
 }
 
-var (
-	netstatMu    sync.Mutex
-	netstatOut   string
-	netstatOK    bool
-	netstatAt    time.Time
-	netstatSleep bool
-)
-
-// netstatSnapshot returns the `netstat -ano -p tcp` table, shared for a
-// short moment: a status poll asks for every running app's listener PIDs
-// back to back, and one netstat run (~0.3 s) answering them all keeps
-// GET /api/apps well under the 2-3 s sibling apps allow for peer
-// discovery. A call arriving mid-refresh reuses the previous table rather
-// than queue behind it.
-const netstatCacheTTL = 2 * time.Second
-
-func netstatSnapshot() (string, bool) {
-	netstatMu.Lock()
-	if netstatOK && time.Since(netstatAt) < netstatCacheTTL {
-		out := netstatOut
-		netstatMu.Unlock()
-		return out, true
-	}
-	if netstatSleep {
-		out, ok := netstatOut, netstatOK
-		netstatMu.Unlock()
-		return out, ok
-	}
-	netstatSleep = true
-	netstatMu.Unlock()
-	out, err := runCommand(5*time.Second, "netstat", "-ano", "-p", "tcp")
-	netstatMu.Lock()
-	netstatSleep = false
-	netstatAt = time.Now()
-	if err == nil {
-		netstatOut, netstatOK = out, true
-	} else {
-		netstatOK = false // never serve a stale table as current on failure
-	}
-	netstatMu.Unlock()
-	return out, err == nil
-}
-
 // listenerPIDs mirrors Python listener_pids on Windows: parse
 // `netstat -ano -p tcp`, dedupe while preserving order.
 func listenerPIDs(port int) []int {
-	out, ok := netstatSnapshot()
-	if !ok {
+	out, err := runCommand(5*time.Second, "netstat", "-ano", "-p", "tcp")
+	if err != nil {
 		return nil
 	}
 	want := strconv.Itoa(port)
@@ -293,15 +173,9 @@ func listenerPIDs(port int) []int {
 	return pids
 }
 
-// procCmdline mirrors Python proc_cmdline on Windows: the raw command line,
-// or "" when unavailable (rendered as null in JSON). Read straight from the
-// process (NtQueryInformationProcess) — the PowerShell fallback costs about
-// a second per call, which multiplied by the running apps put GET /api/apps
-// over sibling apps' peer-discovery timeouts.
+// procCmdline mirrors Python proc_cmdline on Windows: the raw command line
+// via PowerShell, or "" when unavailable (rendered as null in JSON).
 func procCmdline(pid int) string {
-	if cmdline := nativeCmdline(pid); cmdline != "" {
-		return cmdline
-	}
 	out, err := runCommand(5*time.Second, "powershell", "-NoProfile", "-Command",
 		fmt.Sprintf(`(Get-CimInstance Win32_Process -Filter "ProcessId = %d").CommandLine`, pid))
 	if err != nil {
@@ -310,64 +184,33 @@ func procCmdline(pid int) string {
 	return strings.TrimSpace(out)
 }
 
-// runTaskkillOutput executes taskkill hidden, returning combined output and
-// spawn errors while collapsing expected *exec.ExitError (non-zero taskkill
-// exit such as PID already gone or soft-kill refused) into exitCode.
-func runTaskkillOutput(args ...string) (out string, exitCode int, err error) {
-	cmd := exec.Command("taskkill", args...)
-	hideWindow(cmd)
-	raw, runErr := cmd.CombinedOutput()
-	var exitErr *exec.ExitError
-	if errors.As(runErr, &exitErr) {
-		return string(raw), exitErr.ExitCode(), nil
-	}
-	return string(raw), 0, runErr
-}
-
 // runTaskkill ignores nonzero exit codes (Python check=False) but reports
 // spawn failures (Python OSError).
 func runTaskkill(args ...string) error {
-	_, _, err := runTaskkillOutput(args...)
+	cmd := exec.Command("taskkill", args...)
+	hideWindow(cmd)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return nil
+	}
 	return err
 }
 
-// taskkillRefusedSoft reports whether a soft taskkill (without /F) refused to
-// signal the process — e.g. console/background Go services with no window loop
-// immediately exit 128 ("This process can only be terminated forcefully (with /F option)").
-func taskkillRefusedSoft(pid int, exitCode int, out string) bool {
-	if exitCode == 0 {
-		return false
-	}
-	return strings.Contains(out, "/F") || (exitCode == 128 && pidAlive(pid))
-}
-
 // killTree is Python _kill_group on Windows. Without /F taskkill asks the
-// app to close (WM_CLOSE), giving GUI apps a chance to save. Headless console
-// processes immediately refuse soft taskkill (exit 128, "/F" required); escalate
-// to killTreeForce right away instead of burning stopApp's 5s grace poll.
-func killTree(pid int) {
-	out, code, _ := runTaskkillOutput("/PID", strconv.Itoa(pid), "/T")
-	if taskkillRefusedSoft(pid, code, out) {
-		killTreeForce(pid)
-	}
-}
+// app to close (WM_CLOSE), giving it a chance to save; stopApp waits and
+// escalates to killTreeForce when needed. GUI apps honour it; console apps
+// refuse a soft kill, and the wait loop notices and escalates.
+func killTree(pid int) { _ = runTaskkill("/PID", strconv.Itoa(pid), "/T") }
 
 // killTreeForce is the "still alive after the graceful close" escalation:
 // the forced tree kill.
 func killTreeForce(pid int) { _ = runTaskkill("/PID", strconv.Itoa(pid), "/T", "/F") }
 
-// killProc kills a single listener PID (graceful, no /F, no /T), escalating
-// immediately if Windows refuses a soft kill on a console/headless process.
-func killProc(pid int) error {
-	out, code, err := runTaskkillOutput("/PID", strconv.Itoa(pid))
-	if err != nil {
-		return err
-	}
-	if taskkillRefusedSoft(pid, code, out) {
-		return runTaskkill("/PID", strconv.Itoa(pid), "/F")
-	}
-	return nil
-}
+// killProc kills a single listener PID (graceful, no /F, no /T).
+func killProc(pid int) error { return runTaskkill("/PID", strconv.Itoa(pid)) }
 
 // killProcForce is the listener escalation: the forced kill.
 func killProcForce(pid int) { _ = runTaskkill("/PID", strconv.Itoa(pid), "/F") }

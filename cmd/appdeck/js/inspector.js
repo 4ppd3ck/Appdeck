@@ -181,8 +181,7 @@ async function refresh() {
       note.style.display = "none";
     }
   } catch {
-    const offEl = $("#summary") || $("#ch-sub");
-    if (offEl) offEl.textContent = "Launcher offline — is it still running?";
+    $("#summary").textContent = "Launcher offline — is it still running?";
   }
 }
 const shownWarnings = new Set();

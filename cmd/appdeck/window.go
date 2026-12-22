@@ -112,25 +112,21 @@ func startWindowWatchdog(s *Server) {
 func (s *Server) beginShutdown(reason string) {
 	lifecycle.once.Do(func() {
 		fmt.Fprintf(os.Stderr, "[launcher] shutting down: %s\n", reason)
-		if trayBeforeExit != nil {
-			trayBeforeExit()
-		}
 		s.killAllApps()
 		os.Exit(0)
 	})
 }
 
 // redirectOutputToLog gives the windowsgui build (no console) a persistent
-// home for everything the console build prints to stderr/stdout. The log is
-// capped: past 8 MB it rotates to appdeck.log.old on launch.
-func redirectOutputToLog(logDir string) {
+// home for everything the console build prints to stderr/stdout. On boot it
+// rotates appdeck.log into logs/appdeck/YYYY-MM-DD.log when from a previous day
+// or past 8 MB, and prunes archives older than keepDays.
+func redirectOutputToLog(logDir string, keepDays int) {
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		return
 	}
-	logPath := filepath.Join(logDir, "appdeck.log")
-	if info, err := os.Stat(logPath); err == nil && info.Size() > 8<<20 {
-		os.Rename(logPath, filepath.Join(logDir, "appdeck.log.old")) // best effort
-	}
+	rotateLauncherLogOnBoot(logDir, keepDays, time.Now())
+	logPath := filepath.Join(logDir, "appdeck", "current.log")
 	f, err := os.OpenFile(logPath,
 		os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {

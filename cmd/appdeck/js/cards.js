@@ -18,14 +18,19 @@ function cardHtml(a) {
   // Contract lint (server-side probe): a this-computer-only app whose port
   // answers on the LAN anyway — it ignored the launcher's APPDECK_HOST bind.
   const exposedBadge = (a.lanExposed && !a.network) ? `<span class="badge ext" title="This app is reachable from other devices on this Wi-Fi even though it is marked this-computer-only — it ignored the launcher's loopback bind. Fix the app, or drag its card to the Wi-Fi section to make the sharing explicit.">exposed</span>` : "";
-  // macOS code-seal state from import — so a later macOS security prompt
+  // macOS code-seal state from import — on the kind line, not the flag
+  // row: alone it is the common case and need not cost the card a row. So a
+  // later macOS security prompt
   // ("appdeck-tmp wants to…", a silently killed launch) has card context.
   const sig = a.signature ? {
     vendor:  ["signed",  "Developer-signed — its code signature was verified when it was imported."],
     adhoc:   ["ad-hoc",   "Its original code signature did not survive importing; AppDeck re-signed it ad hoc. It runs, but macOS no longer attributes it to its developer — if macOS shows a security prompt for this app, this is why."],
     invalid: ["unsigned", "Its code signature could not be verified when it was imported and could not be re-signed — macOS may block or kill it at launch. Re-import the vendor's original .dmg or .zip."],
   }[a.signature] : null;
-  const sigBadge = sig ? `<span class="badge sig-${a.signature}" title="${escapeHtml(sig[1])}">${sig[0]}</span>` : "";
+  // A developer-signed app is the good case: a quiet ✍️ beside the pin
+  // instead of a chip. The two problem states stay words on the kind line.
+  const sigBadge = sig && a.signature !== "vendor" ? `<span class="badge sig-${a.signature}" title="${escapeHtml(sig[1])}">${sig[0]}</span>` : "";
+  const sigMark = a.signature === "vendor" ? `<span class="card-sig" role="img" aria-label="Developer-signed" title="${escapeHtml(sig[1])}">✍️</span>` : "";
   const secBadge = a.security === "flagged"
     ? `<span class="badge error" title="Flagged by the security scan — open the security dialog for details, Start will ask first">flagged</span>`
     : a.security === "warn"
@@ -48,7 +53,7 @@ function cardHtml(a) {
     scheduled: `<span class="badge auto" title="Scheduled — runs ${escapeHtml(a.policy.schedule || "")}">scheduled</span>`,
   }[a.policy.mode] || "" : "";
   const visibleFlags = [
-    extBadge, autoBadge, storageBadge, sigBadge, permBadge, sandboxBadge,
+    extBadge, autoBadge, storageBadge, permBadge, sandboxBadge,
     polBadge ? `<span class="card-flag policy">${escapeHtml(a.policy.mode === "always" ? "Always on" : a.policy.mode === "onDemand" ? "On demand" : "Scheduled")}</span>` : "",
     secBadge,
     exposedBadge,
@@ -88,28 +93,22 @@ function cardHtml(a) {
     a.origin && !hiddenCardActions.has("update") ? menuAction("update", "retry", "Update from origin", "Update from origin", isBusy) : "",
   ].filter(Boolean).join("");
   const icon = a.iconFile ? `<img src="${iconQuery(a.id)}" alt="">` : escapeHtml(a.icon || "📦");
-  const wifiTitle = a.network
-    ? "Shared on home Wi-Fi — click to keep on this computer"
-    : "This computer only — click to share on home Wi-Fi";
-  const wifiIndicator = a.desktop
-    ? ""
-    : !hiddenCardActions.has("network")
-      ? `<button type="button" class="card-wifi-state${a.network ? " on" : ""}" data-act="network-toggle" data-id="${a.id}" aria-pressed="${a.network ? "true" : "false"}" aria-label="${escapeHtml(wifiTitle)} for ${escapeHtml(a.name)}" title="${escapeHtml(wifiTitle)}"${isBusy ? " disabled" : ""}>${svg("wifi", 14)}</button>`
-      : a.network
-        ? `<span class="card-wifi-state on" role="img" aria-label="Shared over Wi-Fi" title="Shared over Wi-Fi">${svg("wifi", 14)}</span>`
-        : "";
+  const wifiIndicator = a.network && !a.desktop
+    ? `<span class="card-wifi-state" role="img" aria-label="Shared over Wi-Fi" title="Shared over Wi-Fi">${svg("wifi", 14)}</span>`
+    : "";
   return `
-  <article class="card ${a.running ? (starting ? "starting" : "running") : ""}${a.external ? " external" : ""}" id="card-${a.id}"${accent} data-id="${a.id}">
+  <article class="card ${a.running ? (starting ? "starting" : "running") : ""}${a.external ? " external" : ""}" id="card-${a.id}"${accent} data-id="${a.id}" data-net="${a.network ? "wifi" : "local"}"${a.desktop ? "" : ` draggable="true"`}>
     <div class="card-top">
       <div class="app-icon">${icon}</div>
       <div class="card-copy">
         <div class="card-title-row">
           <span class="card-state ${statusKey}" role="img" aria-label="Status: ${statusLabel}" title="${statusLabel}"><span class="dot" aria-hidden="true"></span></span>
           <div class="card-title">${escapeHtml(a.name)}</div>
+          ${sigMark}
           <button class="pin ${pinned ? "on" : ""}" data-act="pin" data-id="${a.id}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(a.name)}" title="${pinned ? "Pinned — click to unpin" : "Pin to the top of its section"}">${pinned ? svg("starFilled") : svg("star")}</button>
           ${wifiIndicator}
         </div>
-        <div class="card-kind">${appKind}</div>
+        <div class="card-kind">${appKind}${sigBadge}</div>
       </div>
       <label class="batch-check" title="Select for batch uninstall"><input type="checkbox" data-batch="${a.id}" ${batchSelected.has(a.id) ? "checked" : ""} aria-label="Select ${escapeHtml(a.name)} for batch uninstall"></label>
       <div class="actions" role="group" aria-label="Primary actions for ${escapeHtml(a.name)}">
@@ -218,7 +217,7 @@ function renderResourceSummary() {
 function render() {
   renderResourceSummary();
   const running = apps.filter(a => a.running).length;
-  const wifiCount = apps.filter(a => a.network && !a.desktop && !a.cli).length;
+  const wifiCount = apps.filter(a => a.network).length;
 
   // Filters: free-text (name/category/description) AND state (all/running/
   // stopped). The summary keeps counting every app so totals never lie.
@@ -230,31 +229,42 @@ function render() {
     (stateFilter === "pinned" ? pinnedApps.has(a.id)
       : stateFilter === "all" || a.running === wantRunning));
 
-  // Sidebar Wi-Fi / This computer filters include every web-capable app
-  // (including hosted pages), while All apps groups cleanly by app kind so
-  // nothing duplicates and Wi-Fi toggling happens directly on each card.
-  const wifi = visible.filter(a => a.network && !a.desktop && !a.cli);
-  const local = visible.filter(a => !a.network && !a.desktop && !a.cli);
-  const webapps = visible.filter(a => !a.desktop && !a.cli && a.servedBy !== "launcher");
-  const web = visible.filter(a => a.servedBy === "launcher" && !a.desktop && !a.cli);
+  const wifi = visible.filter(a => a.network && !a.desktop);
+  // Hosted static pages get their own section (the sidebar's Web pages):
+  // the launcher serves them in-process, so they are neither Wi-Fi-exposed
+  // by a port of their own nor desktop apps.
+  const web = visible.filter(a => a.servedBy === "launcher");
+  const local = visible.filter(a => !a.network && !a.desktop && a.servedBy !== "launcher");
   // CLI tools (an MCP stdio server, a command toolkit) are desktop-lifecycle
   // apps without a window: their own section, their own action.
   const cli = visible.filter(a => a.cli);
   const desktop = visible.filter(a => a.desktop && !a.cli);
+  // Developer-signed apps (macOS code seal verified at import) cut across
+  // the sections above — the sidebar's Signed apps lists them together.
+  const signed = visible.filter(a => a.signature === "vendor");
   const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base" });
   const byCategory = (a, b) => String(a.category || "Tools").localeCompare(String(b.category || "Tools"), undefined, { sensitivity: "base" }) || byName(a, b);
   const byRecent = (a, b) => ((b.lastStarted || 0) - (a.lastStarted || 0)) || byName(a, b);
   const pinFirst = (arr) => arr.sort((a, b) => (pinnedApps.has(b.id) ? 1 : 0) - (pinnedApps.has(a.id) ? 1 : 0));
-  const sorter = sortMode === "az" ? byName : sortMode === "cat" ? byCategory : sortMode === "recent" ? byRecent : null;
-  for (const list of [wifi, local, webapps, web, desktop, cli]) {
-    if (sorter) list.sort(sorter);
-    pinFirst(list);
-  }
+  if (sortMode === "az") { wifi.sort(byName); local.sort(byName); desktop.sort(byName); web.sort(byName); }
+  if (sortMode === "cat") { wifi.sort(byCategory); local.sort(byCategory); desktop.sort(byCategory); web.sort(byCategory); }
+  if (sortMode === "recent") { wifi.sort(byRecent); local.sort(byRecent); desktop.sort(byRecent); web.sort(byRecent); }
+  pinFirst(wifi);
+  pinFirst(local);
+  pinFirst(desktop);
+  pinFirst(web);
   // Category sorting orders cards in place without repeating category headers;
   // the sidebar is the single place to browse and filter categories.
-  const sectionInner = (list) => `<div class="grid">${list.map(cardHtml).join("")}</div>`;
-  const zone = (key, label, list) => `
-    <div class="group${collapsedSections.has(key) ? " collapsed" : ""}">
+  const sectionInner = (list) => {
+    if (!list.length) return `<div class="drop-here">drag a web app here</div>`;
+    return `<div class="grid">${list.map(cardHtml).join("")}</div>`;
+  };
+  // Sections: the two web zones are always rendered as drop zones — dragging
+  // a web app between them flips its Wi-Fi sharing (see the drop handler
+  // below). The desktop section carries no drag semantics (desktop apps have
+  // no port to share) and only renders when it has apps.
+  const zone = (key, label, list, drop = true) => `
+    <div class="group${collapsedSections.has(key) ? " collapsed" : ""}"${drop ? ` data-drop="${key}"` : ""}>
       <div class="group-label" data-collapse="${key}">${label}${list.length ? ` <span class="muted">(${list.length})</span>` : ""}<span class="chev">${svg("chevronDown", 12)}</span></div>
       ${sectionInner(list)}
     </div>`;
@@ -276,20 +286,22 @@ function render() {
       </div>`;
   } else if (visible.length) {
     if (sectionFilter === "all") {
-      if (webapps.length) html += zone("webapps", `${svg("globe", 13)} Web apps`, webapps);
-      if (web.length) html += zone("web", `${svg("globe", 13)} Web pages — hosted by the launcher`, web);
-      if (desktop.length) html += zone("desktop", `${svg("monitor", 13)} Desktop apps`, desktop);
-      if (cli.length) html += zone("cli", `${svg("terminal", 13)} CLI tools — run them from a terminal`, cli);
+      html += zone("wifi", `${svg("wifi", 13)} Wi-Fi — open these from other devices`, wifi);
+      html += zone("local", `${svg("home", 13)} This computer only`, local);
+      if (web.length) html += zone("web", `${svg("globe", 13)} Web pages — hosted by the launcher`, web, false);
+      if (desktop.length) html += zone("desktop", `${svg("monitor", 13)} Desktop apps`, desktop, false);
+      if (cli.length) html += zone("cli", `${svg("terminal", 13)} CLI tools — run them from a terminal`, cli, false);
     } else {
-      const bySection = { wifi, local, desktop, cli, web };
+      const bySection = { wifi, local, desktop, cli, web, signed };
       const label = { wifi: `${svg("wifi", 13)} Wi-Fi — open these from other devices`,
                       local: `${svg("home", 13)} This computer only`,
                       desktop: `${svg("monitor", 13)} Desktop apps`,
                       cli: `${svg("terminal", 13)} CLI tools — run them from a terminal`,
-                      web: `${svg("globe", 13)} Web pages — hosted by the launcher` }[sectionFilter];
+                      web: `${svg("globe", 13)} Web pages — hosted by the launcher`,
+                      signed: `${svg("check", 13)} Signed apps — developer-signed, verified at import` }[sectionFilter];
       const list = bySection[sectionFilter];
       if (list.length) {
-        html += zone(sectionFilter, label, list);
+        html += zone(sectionFilter, label, list, sectionFilter !== "desktop" && sectionFilter !== "web" && sectionFilter !== "cli" && sectionFilter !== "signed");
       } else {
         html += `<div class="group"><div class="group-label">${label}</div>` +
           `<div class="drop-here">no apps match this filter</div></div>`;
@@ -440,7 +452,7 @@ applyStateFilter(stateFilter); // sync the pressed state with the loaded value
 sectionFilter = "all";
 try {
   const saved = localStorage.getItem("appdeck.sectionFilter");
-  if (saved === "wifi" || saved === "local" || saved === "desktop" || saved === "cli" || saved === "web") sectionFilter = saved;
+  if (["wifi", "local", "desktop", "cli", "web", "signed"].includes(saved)) sectionFilter = saved;
 } catch {}
 function applySectionFilter(next) {
   sectionFilter = next;
@@ -480,11 +492,12 @@ function renderSidebar() {
     running,
     stopped: apps.length - running,
     pinned: apps.filter(a => pinnedApps.has(a.id)).length,
-    wifi: n(a => a.network && !a.desktop && !a.cli),
-    local: n(a => !a.network && !a.desktop && !a.cli),
+    wifi: n(a => a.network && !a.desktop),
+    local: n(a => !a.network && !a.desktop && a.servedBy !== "launcher"),
     desktop: n(a => a.desktop && !a.cli),
     cli: n(a => a.cli),
-    web: n(a => a.servedBy === "launcher" && !a.desktop && !a.cli),
+    web: n(a => a.servedBy === "launcher" && !a.desktop),
+    signed: n(a => a.signature === "vendor"),
   };
   const noCat = !categoryFilter;
   const plainState = noCat && sectionFilter === "all";
@@ -503,6 +516,7 @@ function renderSidebar() {
     sbItem("section", "web", svg("globe", 16), "Web pages", counts.web, noCat && sectionFilter === "web"),
     sbItem("section", "desktop", svg("monitor", 16), "Desktop apps", counts.desktop, noCat && sectionFilter === "desktop"),
     sbItem("section", "cli", svg("terminal", 16), "CLI tools", counts.cli, noCat && sectionFilter === "cli"),
+    sbItem("section", "signed", svg("check", 16), "Signed apps", counts.signed, noCat && sectionFilter === "signed"),
   ].join("");
   h += sbBlock("sections", "Sections", sectionLinks);
 
@@ -565,7 +579,7 @@ function renderContentHead(visibleCount, secCounts) {
   head.hidden = !appsLoaded || !apps.length || document.body.classList.contains("page-open");
   if (head.hidden) return;
   const secName = { wifi: "Wi-Fi", local: "This computer", web: "Web pages",
-                    desktop: "Desktop apps", cli: "CLI tools" }[sectionFilter];
+                    desktop: "Desktop apps", cli: "CLI tools", signed: "Signed apps" }[sectionFilter];
   const stateName = { all: "All apps", running: "Running", stopped: "Stopped", pinned: "Pinned" }[stateFilter] || "All apps";
   $("#ch-title").textContent = categoryFilter || secName || stateName;
   // When a section is picked the count answers for that section, like

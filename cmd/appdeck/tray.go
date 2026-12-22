@@ -72,12 +72,6 @@ var trayOpenURL func(url string)
 // platform's next launch.
 var trayApplyVisible func(on bool)
 
-// trayBeforeExit runs right before beginShutdown stops managed apps, letting
-// a platform tray remove its icon and close/hide the native window cleanly so
-// closing is not intercepted as "minimize to tray". Nil on platforms that need
-// no pre-exit cleanup.
-var trayBeforeExit func()
-
 // trayQuit is the shared Quit action — every platform's Quit item lands
 // here, running the same beginShutdown contract as the other quit paths
 // (stop the started apps, then exit).
