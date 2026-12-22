@@ -468,8 +468,12 @@ func validateLauncherUpdateArchive(body []byte) error {
 // ?tag=<tag> previews a specific (possibly older) release.
 func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	running, pending := s.releaseState()
+	current := launcherVersion
+	if running != "" {
+		current = running
+	}
 	out := map[string]any{
-		"ok": true, "current": launcherVersion, "repo": updateGitHubOwner + "/" + updateGitHubRepo,
+		"ok": true, "current": current, "repo": updateGitHubOwner + "/" + updateGitHubRepo,
 		"runningRelease": running,         // what this process runs ("" for a dev build)
 		"pendingRelease": pending,         // installed by this process, running after a restart
 		"runningFlavor":  runningFlavor(), // the line this install is on

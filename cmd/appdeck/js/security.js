@@ -186,7 +186,33 @@ const readCachedUpdate = () => {
     return info && typeof info === "object" ? info : null;
   } catch { return null; }
 };
+const isRunningRelease = (tag) => !!tag && (tag === updateBannerState.running || tag === hostRelease || tag === hostVersion);
+const clearCachedUpdate = () => {
+  updateBannerState.check = null;
+  try {
+    localStorage.removeItem(updateCheckResultKey);
+    localStorage.removeItem(updateCheckTimeKey);
+  } catch {}
+  const badge = $("#sb-update-badge"), button = $("#sb-update");
+  if (badge) badge.hidden = true;
+  if (button) {
+    button.title = "Update AppDeck launcher";
+    button.setAttribute("aria-label", "Update launcher");
+  }
+};
+const isStaleUpdateCheck = (info) => {
+  if (!info) return false;
+  if (isRunningRelease(info.tag)) return true;
+  const running = updateBannerState.running || hostRelease;
+  if (running && (info.runningRelease || "") !== running) return true;
+  return false;
+};
 const applyUpdateBadge = (info) => {
+  if (isStaleUpdateCheck(info)) {
+    clearCachedUpdate();
+    renderUpdateBanner();
+    return;
+  }
   const badge = $("#sb-update-badge"), button = $("#sb-update");
   const available = !!(info && info.found && info.asset && !info.upToDate);
   badge.hidden = !available;
@@ -290,6 +316,7 @@ const commitStagedUpdate = async (button, restart = false) => {
       $("#update-filename").textContent = "";
     }
     resetStagedUpdate();
+    clearCachedUpdate();
     updateBannerState.pending = result.pendingRelease || updateBannerState.pending;
     renderUpdateBanner();
     if (result.restarting) {
@@ -450,6 +477,9 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
       bannerGo.onclick = () => restartFlow();
       banner.hidden = false;
       return;
+    }
+    if (st.check && isStaleUpdateCheck(st.check)) {
+      clearCachedUpdate();
     }
     const info = st.check;
     if (info && info.found && info.asset && !info.upToDate && !info.error) {
