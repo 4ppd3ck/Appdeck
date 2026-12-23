@@ -61,7 +61,7 @@ what you pick — installing straight into the deck through AppDeck's import.
 ![search](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wLens/docs/screenshots/search.png)
 ![results](https://raw.githubusercontent.com/4ppd3ck/Apps/main/wLens/docs/screenshots/results.png)
 
-### 🚨 wHawk
+### 🦅 wHawk
 
 **A host-compromise watchdog — RATs, MITM, rogue IPs, zombie processes,
 keyloggers, exfiltration: checked every 15 seconds, alerted the moment they

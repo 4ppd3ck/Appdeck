@@ -86,7 +86,7 @@ AppDeck ships with 8 local apps in **[APPS.md](APPS.md)** (full descriptions and
 | 🚔 **[wGrid](APPS.md#-wgrid)** | Loopback CIDR intel feed for known providers (Google, Cloudflare, Apple, GitHub) |
 | 💧 **[wPurge](APPS.md#-wpurge)** | Disk buildup report, app uninstaller, and startup manager (moves to Trash) |
 | 🔎 **[wLens](APPS.md#-wlens)** | GitHub release & installer search with real download counts and one-click import |
-| 🚨 **[wHawk](APPS.md#-whawk)** | Local host-compromise watchdog (listeners, ARP/DNS, persistence, firewall) |
+| 🦅 **[wHawk](APPS.md#-whawk)** | Local host-compromise watchdog (listeners, ARP/DNS, persistence, firewall) |
 | 🔭 **[wGauge](APPS.md#-wgauge)** | Concurrent disk usage explorer (sunburst, treemap, bars) |
 | 🔥 **[Token Report](APPS.md#-token-report)** | Local dashboard over AI agent session logs, token mix, and cost estimates |
 | 🛰️ **[Wi-Fi Guard](APPS.md#-wi-fi-guard)** | Live view of which apps are shared on Wi-Fi vs. kept local-only |
