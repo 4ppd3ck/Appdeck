@@ -20,12 +20,14 @@ let hostOS = "";            // the launcher's OS (darwin/windows/linux) — gate
 let hostArch = "";          // the launcher's arch (amd64/arm64/386) — pre-flight platform checks
 let hostMode = "";          // "single-file" when every app lives inside the executable
 let hostStarted = 0;        // the serving launcher's boot time — a restart hands over to a new process
+let hostVersion = "dev";    // build stamp reported by /api/health
 let hostRelease = "";       // release tag the running launcher reports ("" for dev builds)
 // Update banner state, filled from /api/health (a pending install) and the
 // update checks (a ready release). The launcher-update block below installs
 // the renderer that turns this into the on-deck strip.
 const updateBannerState = { pending: "", running: "", check: null };
 let renderUpdateBanner = () => {};
+let openUpdateDialog = null;
 
 // Where apps open on "Open": as a tab inside this dashboard window (default),
 // in a separate window, or as a tab in the default browser (from the native
@@ -237,37 +239,180 @@ themeBtn.addEventListener("click", () => {
 if (themeMq) themeMq.addEventListener?.("change", () => { if (themeMode === "auto") applyTheme(); });
 applyTheme();
 
+const TOAST_MAX = 5;
+let toastPaused = false;
+let toastStackWired = false;
+
+function toastDuration(msg) {
+  const len = String(msg || "").length;
+  return Math.min(12000, Math.max(4000, 3200 + len * 45));
+}
+
+function wireToastStack(stack) {
+  if (toastStackWired || !stack) return;
+  toastStackWired = true;
+  const syncTimers = () => {
+    for (const el of stack.children) {
+      if (toastPaused) pauseToast(el);
+      else resumeToast(el);
+    }
+  };
+  stack.addEventListener("mouseenter", () => {
+    toastPaused = true;
+    syncTimers();
+  });
+  stack.addEventListener("mouseleave", () => {
+    if (!stack.matches(":focus-within")) {
+      toastPaused = false;
+      syncTimers();
+    }
+  });
+  stack.addEventListener("focusin", () => {
+    toastPaused = true;
+    syncTimers();
+  });
+  stack.addEventListener("focusout", () => {
+    requestAnimationFrame(() => {
+      if (!stack.matches(":hover") && !stack.matches(":focus-within")) {
+        toastPaused = false;
+        syncTimers();
+      }
+    });
+  });
+}
+
+function pauseToast(el) {
+  const st = el._toast;
+  if (!st || st.isErr || !st.timer) return;
+  clearTimeout(st.timer);
+  st.timer = null;
+  st.remaining = Math.max(0, st.remaining - (Date.now() - st.startedAt));
+}
+
+function resumeToast(el) {
+  const st = el._toast;
+  if (!st || st.isErr || st.timer || toastPaused) return;
+  if (st.remaining <= 0) {
+    removeToast(el);
+    return;
+  }
+  st.startedAt = Date.now();
+  st.timer = setTimeout(() => removeToast(el), st.remaining);
+}
+
+function removeToast(el) {
+  if (!el) return;
+  if (el._toast && el._toast.timer) {
+    clearTimeout(el._toast.timer);
+    el._toast.timer = null;
+  }
+  const stack = el.parentElement;
+  el.remove();
+  if (stack) layoutToasts(stack);
+}
+
+function layoutToasts(stack) {
+  const items = [...stack.children];
+  const n = items.length;
+  for (let i = 0; i < n; i++) {
+    const el = items[i];
+    const depth = (n - 1) - i;
+    el.style.zIndex = String(i + 1);
+    el.dataset.stackDepth = String(Math.min(depth, 3));
+    if (depth === 0) {
+      el.style.removeProperty("--toast-collapse");
+    } else {
+      const h = el.offsetHeight || 42;
+      const collapse = depth >= 3 ? -(h + 8) : -(h - 2);
+      el.style.setProperty("--toast-collapse", `${collapse}px`);
+    }
+  }
+}
+
+function bumpToastCount(el) {
+  el._count = (el._count || 1) + 1;
+  let badge = el.querySelector(".toast-count");
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "toast-count";
+    const firstAction = el.querySelector(".btn-ghost, .x");
+    if (firstAction) el.insertBefore(badge, firstAction);
+    else el.appendChild(badge);
+  }
+  badge.textContent = `×${el._count}`;
+  badge.classList.remove("bump");
+  void badge.offsetWidth;
+  badge.classList.add("bump");
+}
+
 function toast(msg, cls = "", appId = null) {
   const stack = $("#toasts");
-  // Cap the stack: the oldest slides out rather than piling up.
-  while (stack.children.length >= 3) stack.firstChild.remove();
+  wireToastStack(stack);
+  const key = `${cls}\0${appId || ""}\0${msg}`;
+
+  // Repeats get a count: collapse duplicate active toasts into one with ×N.
+  const existing = [...stack.children].find(el => el._toastKey === key);
+  if (existing) {
+    bumpToastCount(existing);
+    stack.appendChild(existing);
+    if (!existing._toast.isErr) {
+      const dur = toastDuration(msg);
+      pauseToast(existing);
+      existing._toast.remaining = dur;
+      existing.style.setProperty("--toast-dur", `${dur}ms`);
+      existing.classList.add("is-resetting");
+      void existing.offsetWidth;
+      existing.classList.remove("is-resetting");
+      resumeToast(existing);
+    }
+    layoutToasts(stack);
+    return;
+  }
+
+  // Cap the stack without evicting error toasts (Error Stay).
+  while (stack.children.length >= TOAST_MAX) {
+    const victim = [...stack.children].find(el => !el.classList.contains("err"));
+    if (!victim) break;
+    removeToast(victim);
+  }
+
   const t = document.createElement("div");
   t.className = "toast " + cls;
+  t._toastKey = key;
+  t._count = 1;
   if (cls === "ok") t.innerHTML = svg("check") + " ";
   t.appendChild(document.createTextNode(msg));
+
   if (cls === "err") {
     // Errors stay until dismissed — the reason often needs a second read,
     // and when an app is involved its log is one click away.
+    t._toast = { isErr: true, remaining: Infinity, startedAt: 0, timer: null };
     const app = appId && apps.find(a => a.id === appId);
     if (app) {
       const view = document.createElement("button");
       view.className = "btn-ghost";
       view.innerHTML = svg("logs") + " Log";
       view.title = "Open this app's log";
-      view.addEventListener("click", () => { openLogs(app); t.remove(); });
+      view.addEventListener("click", () => { openLogs(app); removeToast(t); });
       t.appendChild(view);
     }
     const x = document.createElement("button");
     x.className = "x";
     x.innerHTML = svg("close", 13);
     x.title = "Dismiss";
-    x.addEventListener("click", () => t.remove());
+    x.addEventListener("click", () => removeToast(t));
     t.appendChild(x);
     stack.appendChild(t);
+    layoutToasts(stack);
     return;
   }
+
+  const dur = toastDuration(msg);
+  t.style.setProperty("--toast-dur", `${dur}ms`);
+  t._toast = { isErr: false, remaining: dur, startedAt: 0, timer: null };
   stack.appendChild(t);
-  setTimeout(() => t.remove(), 4200);
+  layoutToasts(stack);
+  resumeToast(t);
 }
 
 async function api(path, body) {

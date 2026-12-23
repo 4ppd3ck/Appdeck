@@ -295,6 +295,7 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 			// slow connections pick a bigger number in the update dialog.
 			Stall   int    `json:"stall"`
 			Tag     string `json:"tag"`     // GitHub channel: a specific release (downgrades); empty = newest
+			Flavor  string `json:"flavor"`  // optional "aio" or "plain" override
 			Restart bool   `json:"restart"` // relaunch the new launcher right after the swap
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
@@ -303,7 +304,7 @@ func (s *Server) serveUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		var err error
 		if req.Source == "github" {
-			body, prefix, releaseTag, err = s.updateGitHubZip(req.Tag, time.Duration(req.Stall)*time.Minute)
+			body, prefix, releaseTag, err = s.updateGitHubZipForFlavor(req.Tag, normalizeFlavorParam(req.Flavor), time.Duration(req.Stall)*time.Minute)
 		} else {
 			body, prefix, err = resolveLocalUpdateSource(req.Path)
 		}
@@ -480,6 +481,8 @@ func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	// The tag list doubles as the downgrade dropdown — newest first.
 	list, listErr := fetchGitHubReleaseList(updateGitHubOwner, updateGitHubRepo)
+	qs := parseQuery(r.RequestURI)
+	wantFlavor := normalizeFlavorParam(qs["flavor"])
 	latest := ""
 	if listErr == nil {
 		tags := make([]string, 0, len(list))
@@ -491,16 +494,16 @@ func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		// newest aio- release, a plain launcher against the newest plain one —
 		// the other line's newer tag is not an update this install should be
 		// told it is missing.
-		if rel, ok := newestReleaseForFlavor(list, runningFlavor()); ok {
+		if rel, ok := newestReleaseForFlavor(list, wantFlavor); ok {
 			latest = rel.Tag
 		}
 	}
-	want := strings.TrimSpace(parseQuery(r.RequestURI)["tag"])
+	want := strings.TrimSpace(qs["tag"])
 	if want == "" && len(list) > 0 {
-		// Default to the newest release on this install's own line: an
+		// Default to the newest release on the requested line: an
 		// all-in-one build is offered the newest aio- release, a plain
 		// launcher the newest plain one.
-		if rel, ok := newestReleaseForFlavor(list, runningFlavor()); ok {
+		if rel, ok := newestReleaseForFlavor(list, wantFlavor); ok {
 			want = rel.Tag
 		}
 	}
@@ -518,28 +521,32 @@ func (s *Server) serveUpdateCheck(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusOK, out)
 			return
 		}
-		s.fillUpdateCheck(out, rel, rel.Tag)
+		s.fillUpdateCheckForFlavor(out, rel, rel.Tag, wantFlavor)
 		s.writeJSON(w, http.StatusOK, out)
 		return
 	}
-	rel, err := resolveGitHubRelease(want, list)
+	rel, err := resolveGitHubReleaseInput(want, wantFlavor, list)
 	if err != nil {
 		out["error"] = updateGitHubError(err)
 		s.writeJSON(w, http.StatusOK, out)
 		return
 	}
-	s.fillUpdateCheck(out, rel, latest)
+	s.fillUpdateCheckForFlavor(out, rel, latest, wantFlavor)
 	s.writeJSON(w, http.StatusOK, out)
 }
 
-// fillUpdateCheck adds the selected release, latest tag, notes URL, and
+func (s *Server) fillUpdateCheck(out map[string]any, rel *ghReleaseInfo, latest string) {
+	s.fillUpdateCheckForFlavor(out, rel, latest, runningFlavor())
+}
+
+// fillUpdateCheckForFlavor adds the selected release, latest tag, notes URL, and
 // platform-specific asset to a check response. Notes carries the release
 // body (markdown, as GitHub published it) when the API path provided one —
 // the quota-free scrape path has no body and the dialog shows only the
 // release-page link for it. flavor/flavorMismatch name the picked build's
 // line (its asset marker, else the tag) against the running install (plain
 // vs all-in-one) so the dialog can warn about a cross-line pick.
-func (s *Server) fillUpdateCheck(out map[string]any, rel *ghReleaseInfo, latest string) {
+func (s *Server) fillUpdateCheckForFlavor(out map[string]any, rel *ghReleaseInfo, latest, wantFlavor string) {
 	out["found"] = true
 	out["tag"] = rel.Tag
 	if notes := strings.TrimSpace(rel.Body); notes != "" {
@@ -554,7 +561,7 @@ func (s *Server) fillUpdateCheck(out map[string]any, rel *ghReleaseInfo, latest 
 	out["platform"] = runtime.GOOS
 	out["architecture"] = runtime.GOARCH
 	out["upToDate"] = s.updateUpToDate(rel.Tag)
-	ranked := rankLauncherAssets(rel.Assets, runningFlavor())
+	ranked := rankLauncherAssets(rel.Assets, wantFlavor)
 	if len(ranked) == 0 {
 		out["asset"] = nil
 		out["error"] = fmt.Sprintf("release %s carries no build for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
@@ -570,6 +577,60 @@ func (s *Server) fillUpdateCheck(out map[string]any, rel *ghReleaseInfo, latest 
 	out["asset"] = map[string]any{"name": a.Name, "size": a.Size, "url": a.URL}
 }
 
+func normalizeFlavorParam(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "aio", "all-in-one", "allinone":
+		return "aio"
+	case "plain", "launcher":
+		return "plain"
+	default:
+		return runningFlavor()
+	}
+}
+
+func candidateTagsForInput(want, flavor string) []string {
+	want = strings.TrimSpace(want)
+	if want == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(t string) {
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	add(want)
+	lower := strings.ToLower(want)
+	if !strings.HasPrefix(lower, "aio-") && !strings.HasPrefix(lower, "v") {
+		if flavor == "aio" {
+			add("aio-v" + want)
+			add("aio-" + want)
+		}
+		add("v" + want)
+		if flavor != "aio" {
+			add("aio-v" + want)
+		}
+	} else if strings.HasPrefix(lower, "v") && flavor == "aio" {
+		add("aio-" + want)
+	}
+	return out
+}
+
+func resolveGitHubReleaseInput(want, flavor string, list []ghReleaseInfo) (*ghReleaseInfo, error) {
+	candidates := candidateTagsForInput(want, flavor)
+	var lastErr error
+	for _, cand := range candidates {
+		rel, err := resolveGitHubRelease(cand, list)
+		if err == nil {
+			return rel, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
 // resolveGitHubRelease returns the release for tag: straight from the
 // already-fetched list when it carries assets, else a dedicated fetch (API
 // tags endpoint, expanded_assets scrape on quota). Empty tag = latest.
@@ -583,25 +644,32 @@ func resolveGitHubRelease(tag string, list []ghReleaseInfo) (*ghReleaseInfo, err
 	return fetchGitHubTag(updateGitHubOwner, updateGitHubRepo, tag)
 }
 
-// updateGitHubZip downloads the GitHub channel's selected release — the
+func (s *Server) updateGitHubZip(tag string, stall time.Duration) ([]byte, string, string, error) {
+	return s.updateGitHubZipForFlavor(tag, runningFlavor(), stall)
+}
+
+// updateGitHubZipForFlavor downloads the GitHub channel's selected release — the
 // newest by default, or exactly the tag the user picked (downgrades are the
 // point of the picker) — as update zip bytes, and names the tag it resolved
 // to so the install can be recorded as that release. The prefix names the
 // source for the response note and flags a downgrade against the list's newest.
-func (s *Server) updateGitHubZip(tag string, stall time.Duration) ([]byte, string, string, error) {
+func (s *Server) updateGitHubZipForFlavor(tag, wantFlavor string, stall time.Duration) ([]byte, string, string, error) {
+	if wantFlavor == "" {
+		wantFlavor = runningFlavor()
+	}
 	list, _ := fetchGitHubReleaseList(updateGitHubOwner, updateGitHubRepo)
-	// No tag given: stay on this install's own release line (plain vs
+	// No tag given: stay on the requested release line (plain vs
 	// all-in-one) — the same default the update check uses.
 	if strings.TrimSpace(tag) == "" && len(list) > 0 {
-		if rel, ok := newestReleaseForFlavor(list, runningFlavor()); ok {
+		if rel, ok := newestReleaseForFlavor(list, wantFlavor); ok {
 			tag = rel.Tag
 		}
 	}
-	rel, err := resolveGitHubRelease(tag, list)
+	rel, err := resolveGitHubReleaseInput(tag, wantFlavor, list)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("%s", updateGitHubError(err))
 	}
-	ranked := rankLauncherAssets(rel.Assets, runningFlavor())
+	ranked := rankLauncherAssets(rel.Assets, wantFlavor)
 	if len(ranked) == 0 {
 		return nil, "", "", fmt.Errorf("release %s carries no build for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
 	}

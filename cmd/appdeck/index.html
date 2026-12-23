@@ -830,8 +830,16 @@
         <button class="btn-ghost" id="update-check"><span data-ic="search"></span> Check for updates</button>
         <div id="update-gh-box" style="display:none">
           <div class="muted" id="update-gh-info" style="margin:8px 0"></div>
-          <input type="text" id="update-tag" class="modal-input" list="update-tags" placeholder="release tag — pick or type (e.g. v1.2.3)">
-          <datalist id="update-tags"></datalist>
+          <label style="display:block;margin:8px 0">Release type
+            <select id="update-flavor" class="modal-input">
+              <option value="plain">Launcher only</option>
+              <option value="aio">All-in-one (with apps)</option>
+            </select>
+          </label>
+          <label style="display:block;margin:8px 0">Recent versions (last 5)
+            <select id="update-version-select" class="modal-input"></select>
+          </label>
+          <input type="text" id="update-tag" class="modal-input" placeholder="or type any version (e.g. 0.2.0 or v0.2.0)">
           <label style="display:block;margin:8px 0">Give up after this many minutes of downloading
             <select id="update-stall" class="modal-input">
               <option value="2">2</option>

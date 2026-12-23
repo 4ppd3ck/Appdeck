@@ -223,13 +223,10 @@ $("#whatsnew-overlay").addEventListener("click", (e) => { if (e.target === e.cur
 // About's buttons are re-created on every render — delegate from the slot.
 document.getElementById("settings-slot").addEventListener("click", async (e) => {
   if (e.target.closest("#about-check")) {
-    // The update dialog is the check surface: open it, then ask the GitHub
-    // channel for a fresh result (the local channel keeps its pane).
-    $("#btn-update-launcher").click();
-    try {
-      const s = await api("/api/launcher-settings");
-      if (s.updateChannel !== "local") $("#update-check").click();
-    } catch { /* the dialog still opened */ }
+    // The update dialog is the check surface: open it and trigger a fresh
+    // GitHub check without racing openUpdate's initial settings fetch.
+    if (openUpdateDialog) openUpdateDialog(true);
+    else $("#btn-update-launcher").click();
   } else if (e.target.closest("#about-whatsnew")) {
     showWhatsNew();
   }

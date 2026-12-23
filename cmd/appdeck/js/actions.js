@@ -315,10 +315,18 @@ groupsEl.addEventListener("click", async (e) => {
     await act(id, "stop");
     await act(id, "start", keep || undefined);
   } else if (action === "pin") {
-    if (pinnedApps.has(id)) pinnedApps.delete(id);
-    else pinnedApps.add(id);
+    const nowPinned = !pinnedApps.has(id);
+    if (nowPinned) pinnedApps.add(id);
+    else pinnedApps.delete(id);
     savePins();
     render();
+    if (nowPinned) {
+      const pinBtn = groupsEl.querySelector(`.pin[data-id="${CSS.escape(id)}"]`);
+      if (pinBtn) {
+        pinBtn.classList.add("just-pinned");
+        setTimeout(() => pinBtn.classList.remove("just-pinned"), 520);
+      }
+    }
     return;
   } else if (action === "start" || action === "stop") {
     await act(id, action);
@@ -457,7 +465,6 @@ const VIEW_TOAST = {
   grid: "Grid view — full cards",
   list: "List view — one row per app"
 };
-let hostVersion = "dev";
 let viewMode = "grid";
 try {
   const savedView = localStorage.getItem("launcher.viewMode");

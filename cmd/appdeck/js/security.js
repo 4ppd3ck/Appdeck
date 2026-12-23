@@ -186,7 +186,19 @@ const readCachedUpdate = () => {
     return info && typeof info === "object" ? info : null;
   } catch { return null; }
 };
-const isRunningRelease = (tag) => !!tag && (tag === updateBannerState.running || tag === hostRelease || tag === hostVersion);
+const parseSemver = (tag) => {
+  const m = String(tag || "").match(/(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+};
+const isOlderVersion = (candidateTag, currentTag) => {
+  const a = parseSemver(candidateTag), b = parseSemver(currentTag);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] < b[i];
+  }
+  return false;
+};
+const isRunningRelease = (tag) => !!tag && (tag === updateBannerState.running || tag === hostRelease || (typeof hostVersion !== "undefined" && tag === hostVersion));
 const clearCachedUpdate = () => {
   updateBannerState.check = null;
   try {
@@ -202,9 +214,11 @@ const clearCachedUpdate = () => {
 };
 const isStaleUpdateCheck = (info) => {
   if (!info) return false;
+  if (info.flavorMismatch) return true;
   if (isRunningRelease(info.tag)) return true;
   const running = updateBannerState.running || hostRelease;
   if (running && (info.runningRelease || "") !== running) return true;
+  if (running && isOlderVersion(info.tag, running)) return true;
   return false;
 };
 const applyUpdateBadge = (info) => {
@@ -222,7 +236,9 @@ const applyUpdateBadge = (info) => {
   renderUpdateBanner();
 };
 const saveUpdateCheck = (info) => {
-  if (!info || info.error) return;
+  if (!info || info.error || info.flavorMismatch) return;
+  const running = updateBannerState.running || hostRelease || info.runningRelease || "";
+  if (running && isOlderVersion(info.tag, running)) return;
   const checked = { ...info, checkedAt: Date.now() };
   try {
     localStorage.setItem(updateCheckResultKey, JSON.stringify(checked));
@@ -519,7 +535,7 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
       await api("/api/launcher-settings", { ...cur, updateChannel: ch });
     } catch { /* persistence is best-effort */ }
   };
-  const openUpdate = async () => {
+  const openUpdate = async (autoCheck = false) => {
     closeSettings();
     openPage("update-overlay");
     ghInfo = null;
@@ -531,20 +547,33 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
       const source = stagedUpdateSource ? ` (${stagedUpdateSource})` : "";
       updateProgress(`A validated package is staged${source}. Install now to replace the launcher, or cancel to discard it.`, "success", true);
     } else updateProgress("");
-    try { const h = await api("/api/health"); $("#update-current").textContent = `Running version: ${h.version || "dev"}`; } catch {}
+    try {
+      const h = await api("/api/health");
+      const ver = h.release || h.version || "dev";
+      $("#update-current").textContent = h.release && h.version ? `Running version: ${h.release} (${h.version})` : `Running version: ${ver}`;
+    } catch {}
     try {
       const s = await api("/api/launcher-settings");
       await setChannel(s.updateChannel === "local" ? "local" : "github", false);
+      if (autoCheck && s.updateChannel !== "local") {
+        await ghCheck("");
+        return;
+      }
       const cached = readCachedUpdate();
       if (s.updateChannel !== "local" && cached) {
         ghInfo = cached;
+        if (cached.releases) ghReleases = cached.releases;
+        const fl = cached.flavor || cached.runningFlavor || (hostMode === "single-file" ? "aio" : "plain");
+        $("#update-flavor").value = fl === "aio" ? "aio" : "plain";
+        populateVersionDropdown(cached.tag || "");
         $("#update-gh-box").style.display = "";
         $("#update-tag").value = ghInfo.tag || "";
         ghRender();
       }
     } catch { await setChannel("github", false); }
   };
-  $("#btn-update-launcher").addEventListener("click", openUpdate);
+  openUpdateDialog = openUpdate;
+  $("#btn-update-launcher").addEventListener("click", () => openUpdate(false));
   $("#update-close").addEventListener("click", () => $("#update-overlay").classList.remove("show"));
   $("#update-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) $("#update-close").click(); });
   $("#update-ch-github").addEventListener("click", () => setChannel("github", true));
@@ -576,22 +605,52 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     inst.disabled = !a || !!ghInfo.upToDate;
     if (ghInfo.upToDate) info.innerHTML += "<br>This release is already installed.";
   };
-  const ghCheck = async (tag) => {
+  let ghReleases = [];
+  const releaseTagFlavor = (tag) => String(tag || "").toLowerCase().startsWith("aio-") ? "aio" : "plain";
+  const populateVersionDropdown = (selectedTag = "") => {
+    const flavorSel = $("#update-flavor");
+    const verSel = $("#update-version-select");
+    if (!flavorSel || !verSel) return;
+    const fl = flavorSel.value || "plain";
+    const matching = ghReleases.filter((t) => releaseTagFlavor(t) === fl).slice(0, 5);
+    verSel.innerHTML = matching.map((t, i) =>
+      `<option value="${escapeHtml(t)}">${escapeHtml(t)}${i === 0 ? " (latest)" : ""}</option>`
+    ).join("") + `<option value="">Other version…</option>`;
+    if (selectedTag && matching.includes(selectedTag)) {
+      verSel.value = selectedTag;
+    } else if (selectedTag) {
+      verSel.value = "";
+    } else if (matching.length > 0) {
+      verSel.value = matching[0];
+    }
+  };
+  const ghCheck = async (tag, flavor = "") => {
     if (stagedUpdateToken && !(await cancelStagedUpdate())) return;
     $("#update-gh-box").style.display = "";
     $("#update-gh-info").textContent = "Checking for a release…";
     $("#update-check").disabled = true;
     setNote("");
     updateProgress("Checking GitHub releases…");
+    const fl = flavor || ($("#update-flavor") ? $("#update-flavor").value : "") || (hostMode === "single-file" ? "aio" : "plain");
+    if ($("#update-flavor") && !flavor && !tag) {
+      $("#update-flavor").value = fl === "aio" ? "aio" : "plain";
+    }
+    const qs = [];
+    if (tag) qs.push(`tag=${encodeURIComponent(tag)}`);
+    if (fl) qs.push(`flavor=${encodeURIComponent(fl)}`);
     try {
-      ghInfo = await api("/api/update/check" + (tag ? `?tag=${encodeURIComponent(tag)}` : ""));
+      ghInfo = await api("/api/update/check" + (qs.length ? `?${qs.join("&")}` : ""));
       if (ghInfo.releases) {
-        $("#update-tags").innerHTML = ghInfo.releases.map((t) => `<option value="${escapeHtml(t)}">`).join("");
-        if (!$("#update-tag").value && ghInfo.tag) $("#update-tag").value = ghInfo.tag;
+        ghReleases = ghInfo.releases;
       }
+      if (ghInfo.tag) {
+        $("#update-tag").value = ghInfo.tag;
+      }
+      populateVersionDropdown(ghInfo.tag || "");
       ghRender();
       if (!tag) saveUpdateCheck(ghInfo);
       if (ghInfo.error) updateProgress(ghInfo.error, "error");
+      else if (ghInfo.upToDate) updateProgress(`You're up to date — AppDeck ${ghInfo.tag || hostRelease || hostVersion} is the latest release.`, "success");
       else updateProgress("");
     } catch (e) {
       setNote(`Check failed: ${e}`);
@@ -633,9 +692,29 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     if (updateCheckInput.checked) void checkLauncherUpdates(true);
   });
   setTimeout(() => { void checkLauncherUpdates(); }, 1200);
-  $("#update-check").addEventListener("click", () => { $("#update-tag").value = ""; ghCheck(""); });
-  $("#update-tag-fetch").addEventListener("click", () => ghCheck($("#update-tag").value.trim()));
-  $("#update-tag").addEventListener("change", () => ghCheck($("#update-tag").value.trim()));
+  $("#update-check").addEventListener("click", () => { $("#update-tag").value = ""; ghCheck("", $("#update-flavor").value); });
+  $("#update-flavor").addEventListener("change", () => {
+    const fl = $("#update-flavor").value;
+    populateVersionDropdown("");
+    const picked = $("#update-version-select").value || "";
+    $("#update-tag").value = picked;
+    ghCheck(picked, fl);
+  });
+  $("#update-version-select").addEventListener("change", () => {
+    const picked = $("#update-version-select").value;
+    if (!picked) { $("#update-tag").focus(); return; }
+    $("#update-tag").value = picked;
+    ghCheck(picked, $("#update-flavor").value);
+  });
+  let tagLookupTimer = null;
+  $("#update-tag").addEventListener("input", () => {
+    clearTimeout(tagLookupTimer);
+    const val = $("#update-tag").value.trim();
+    if (!val) return;
+    tagLookupTimer = setTimeout(() => { ghCheck(val, $("#update-flavor").value); }, 500);
+  });
+  $("#update-tag-fetch").addEventListener("click", () => { clearTimeout(tagLookupTimer); ghCheck($("#update-tag").value.trim(), $("#update-flavor").value); });
+  $("#update-tag").addEventListener("change", () => { clearTimeout(tagLookupTimer); ghCheck($("#update-tag").value.trim(), $("#update-flavor").value); });
   $("#update-gh-install").addEventListener("click", async () => {
     const button = $("#update-gh-install");
     if (stagedUpdateToken) { await commitStagedUpdate(button); return; }
@@ -643,7 +722,12 @@ if (cachedUpdateInfo) applyUpdateBadge(cachedUpdateInfo);
     if (!(await confirmPlatform(ghInfo.asset.name, `release ${ghInfo.tag}`))) return;
     if (!(await confirmFlavor(ghInfo))) return;
     await prepareUpdate(
-      () => api("/api/update?phase=prepare", { source: "github", tag: $("#update-tag").value.trim(), stall: parseInt($("#update-stall").value, 10) || 0 }),
+      () => api("/api/update?phase=prepare", {
+        source: "github",
+        tag: (ghInfo && ghInfo.tag) || $("#update-tag").value.trim(),
+        flavor: $("#update-flavor").value,
+        stall: parseInt($("#update-stall").value, 10) || 0,
+      }),
       button,
       "Downloading and validating the selected release…",
     );
